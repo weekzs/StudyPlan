@@ -1,4 +1,10 @@
-import type { AppData, ProgressEntry } from "../types";
+import type {
+  AppData,
+  ProgressEntry,
+  RecurringPlan,
+  RecurringPlanLog,
+  StudyNote,
+} from "../types";
 import { createDefaultExamCountdown, createEmptyData } from "./progress";
 
 const DATA_API_URL = "/api/data";
@@ -11,6 +17,9 @@ type StoredData = {
   entries?: StoredEntry[];
   examCountdown?: AppData["examCountdown"];
   dailyPlans?: AppData["dailyPlans"];
+  recurringPlans?: Partial<RecurringPlan>[];
+  recurringPlanLogs?: Partial<RecurringPlanLog>[];
+  notes?: Partial<StudyNote>[];
 };
 
 function normalizeEntry(entry: StoredEntry): ProgressEntry {
@@ -37,17 +46,86 @@ function normalizeEntry(entry: StoredEntry): ProgressEntry {
   };
 }
 
+function normalizeRecurringPlan(plan: Partial<RecurringPlan>): RecurringPlan | null {
+  if (!plan.id || !plan.title) {
+    return null;
+  }
+
+  const createdAt = plan.createdAt ?? new Date().toISOString();
+
+  return {
+    id: String(plan.id),
+    title: String(plan.title),
+    bookId: plan.bookId ? String(plan.bookId) : null,
+    isActive: plan.isActive ?? true,
+    startDate: plan.startDate ?? String(createdAt).slice(0, 10),
+    endedAt: plan.endedAt ? String(plan.endedAt) : null,
+    createdAt,
+    updatedAt: plan.updatedAt ?? createdAt,
+  };
+}
+
+function normalizeRecurringPlanLog(log: Partial<RecurringPlanLog>): RecurringPlanLog | null {
+  if (!log.id || !log.recurringPlanId || !log.date) {
+    return null;
+  }
+
+  const createdAt = log.createdAt ?? new Date().toISOString();
+
+  return {
+    id: String(log.id),
+    recurringPlanId: String(log.recurringPlanId),
+    date: String(log.date),
+    isDone: Boolean(log.isDone),
+    createdAt,
+    updatedAt: log.updatedAt ?? createdAt,
+  };
+}
+
+function normalizeStudyNote(note: Partial<StudyNote>): StudyNote | null {
+  if (!note.id || (!note.title && !note.body)) {
+    return null;
+  }
+
+  const createdAt = note.createdAt ?? new Date().toISOString();
+
+  return {
+    id: String(note.id),
+    title: String(note.title ?? "复习便签"),
+    body: String(note.body ?? ""),
+    colorIndex:
+      typeof note.colorIndex === "number" && Number.isFinite(note.colorIndex)
+        ? Number(note.colorIndex)
+        : 0,
+    createdAt,
+    updatedAt: note.updatedAt ?? createdAt,
+  };
+}
+
 export function normalizeData(rawData: StoredData): AppData | null {
   if (!Array.isArray(rawData.books) || !Array.isArray(rawData.entries)) {
     return null;
   }
 
   return {
-    version: 3,
+    version: 4,
     books: rawData.books,
     entries: rawData.entries.map(normalizeEntry),
     examCountdown: rawData.examCountdown ?? createDefaultExamCountdown(),
     dailyPlans: Array.isArray(rawData.dailyPlans) ? rawData.dailyPlans : [],
+    recurringPlans: Array.isArray(rawData.recurringPlans)
+      ? rawData.recurringPlans
+          .map(normalizeRecurringPlan)
+          .filter((plan): plan is RecurringPlan => plan !== null)
+      : [],
+    recurringPlanLogs: Array.isArray(rawData.recurringPlanLogs)
+      ? rawData.recurringPlanLogs
+          .map(normalizeRecurringPlanLog)
+          .filter((log): log is RecurringPlanLog => log !== null)
+      : [],
+    notes: Array.isArray(rawData.notes)
+      ? rawData.notes.map(normalizeStudyNote).filter((note): note is StudyNote => note !== null)
+      : [],
   };
 }
 

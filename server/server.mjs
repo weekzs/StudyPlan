@@ -34,11 +34,14 @@ function createDefaultExamCountdown() {
 
 function createEmptyData() {
   return {
-    version: 3,
+    version: 4,
     books: [],
     entries: [],
     examCountdown: createDefaultExamCountdown(),
     dailyPlans: [],
+    recurringPlans: [],
+    recurringPlanLogs: [],
+    notes: [],
   };
 }
 
@@ -66,17 +69,79 @@ function normalizeEntry(entry) {
   };
 }
 
+function normalizeRecurringPlan(plan) {
+  if (!plan?.id || !plan?.title) {
+    return null;
+  }
+
+  const createdAt = plan.createdAt ?? new Date().toISOString();
+
+  return {
+    id: String(plan.id),
+    title: String(plan.title),
+    bookId: plan.bookId ? String(plan.bookId) : null,
+    isActive: plan.isActive ?? true,
+    startDate: plan.startDate ?? String(createdAt).slice(0, 10),
+    endedAt: plan.endedAt ? String(plan.endedAt) : null,
+    createdAt,
+    updatedAt: plan.updatedAt ?? createdAt,
+  };
+}
+
+function normalizeRecurringPlanLog(log) {
+  if (!log?.id || !log?.recurringPlanId || !log?.date) {
+    return null;
+  }
+
+  const createdAt = log.createdAt ?? new Date().toISOString();
+
+  return {
+    id: String(log.id),
+    recurringPlanId: String(log.recurringPlanId),
+    date: String(log.date),
+    isDone: Boolean(log.isDone),
+    createdAt,
+    updatedAt: log.updatedAt ?? createdAt,
+  };
+}
+
+function normalizeStudyNote(note) {
+  if (!note?.id || (!note?.title && !note?.body)) {
+    return null;
+  }
+
+  const createdAt = note.createdAt ?? new Date().toISOString();
+
+  return {
+    id: String(note.id),
+    title: String(note.title ?? "复习便签"),
+    body: String(note.body ?? ""),
+    colorIndex: Number.isFinite(note.colorIndex) ? Number(note.colorIndex) : 0,
+    createdAt,
+    updatedAt: note.updatedAt ?? createdAt,
+  };
+}
+
 function normalizeData(rawData) {
   if (!rawData || !Array.isArray(rawData.books) || !Array.isArray(rawData.entries)) {
     return null;
   }
 
   return {
-    version: 3,
+    version: 4,
     books: rawData.books,
     entries: rawData.entries.map(normalizeEntry),
     examCountdown: rawData.examCountdown ?? createDefaultExamCountdown(),
     dailyPlans: Array.isArray(rawData.dailyPlans) ? rawData.dailyPlans : [],
+    recurringPlans: Array.isArray(rawData.recurringPlans)
+      ? rawData.recurringPlans.map(normalizeRecurringPlan).filter(Boolean)
+      : [],
+    recurringPlanLogs: Array.isArray(rawData.recurringPlanLogs)
+      ? rawData.recurringPlanLogs.map(normalizeRecurringPlanLog).filter(Boolean)
+      : [],
+    notes: Array.isArray(rawData.notes)
+      ? rawData.notes.map(normalizeStudyNote).filter(Boolean)
+      : [],
   };
 }
 

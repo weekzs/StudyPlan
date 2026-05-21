@@ -14,21 +14,180 @@ body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
-  background: linear-gradient(180deg, #f8fafc 0%, #eef3f6 100%);
+  background: linear-gradient(165deg, #f0f4f8 0%, #e8eef5 40%, #f5f3ff 100%);
   color: #1f2937;
 }
 
 button,
-input {
+input,
+select,
+textarea {
   font: inherit;
 }
 
 button:focus-visible,
-input:focus-visible {
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
   outline: 3px solid rgba(54, 120, 214, 0.28);
   outline-offset: 2px;
 }
 
+/* Smooth card hover with subtle lift */
+.float-card {
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease,
+    background-color 220ms ease;
+}
+
+.float-card:hover {
+  transform: translateY(-3px);
+  box-shadow:
+    0 20px 48px rgba(35, 43, 61, 0.08),
+    0 8px 16px rgba(35, 43, 61, 0.04);
+}
+
+.float-card-sm {
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms ease;
+}
+
+.float-card-sm:hover {
+  transform: translateY(-1.5px);
+  box-shadow:
+    0 14px 32px rgba(35, 43, 61, 0.07),
+    0 4px 12px rgba(35, 43, 61, 0.03);
+}
+
+/* Toast notification slide-in */
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 12px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.animate-toast {
+  animation: toast-in 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Drawer slide-in from right */
+@keyframes drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-drawer {
+  animation: drawer-in 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Modal fade-in with scale */
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-modal {
+  animation: modal-in 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Saving indicator pulse */
+@keyframes saving-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
+.animate-saving {
+  animation: saving-pulse 1.2s ease-in-out infinite;
+}
+
+/* Progress bar shimmer */
+@keyframes shimmer {
+  from { background-position: -200% 0; }
+  to { background-position: 200% 0; }
+}
+
+.progress-shimmer {
+  background-size: 200% 100%;
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.3) 50%,
+    transparent 100%
+  );
+  animation: shimmer 2.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
+
+  .float-card,
+  .float-card-sm {
+    transition: none;
+  }
+
+  .float-card:hover,
+  .float-card-sm:hover {
+    transform: none;
+  }
+
+  .animate-toast,
+  .animate-drawer,
+  .animate-modal {
+    animation: none;
+  }
+
+  .animate-saving {
+    animation: none;
+  }
+
+  .progress-shimmer {
+    animation: none;
+  }
+}
+
 ::selection {
   background: rgba(21, 154, 116, 0.18);
+}
+
+/* Scrollbar styling for drawer */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.4);
+  border-radius: 3px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.6);
 }

@@ -10,7 +10,7 @@ describe("storage API", () => {
     vi.unstubAllGlobals();
   });
 
-  it("migrates v1 data to v3 with empty daily plans and auto entries", () => {
+  it("migrates v1 data to v4 with empty plans, habits, notes, and auto entries", () => {
     const data = normalizeData({
       version: 1,
       books: [
@@ -41,8 +41,11 @@ describe("storage API", () => {
       },
     });
 
-    expect(data?.version).toBe(3);
+    expect(data?.version).toBe(4);
     expect(data?.dailyPlans).toEqual([]);
+    expect(data?.recurringPlans).toEqual([]);
+    expect(data?.recurringPlanLogs).toEqual([]);
+    expect(data?.notes).toEqual([]);
     expect(data?.entries[0].dailyPagesMode).toBe("auto");
     expect(data?.examCountdown.title).toBe("我的考研");
   });
@@ -67,7 +70,7 @@ describe("storage API", () => {
 
     const data = await loadData();
 
-    expect(data.version).toBe(3);
+    expect(data.version).toBe(4);
     expect(fetch).toHaveBeenCalledWith("/api/data", {
       headers: { Accept: "application/json" },
     });
@@ -76,15 +79,18 @@ describe("storage API", () => {
   it("saves data to the Docker API endpoint", async () => {
     mockFetch((_input, init) => {
       expect(init?.method).toBe("PUT");
-      expect(init?.body).toContain('"version":3');
+      expect(init?.body).toContain('"version":4');
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     });
 
     await saveData({
-      version: 3,
+      version: 4,
       books: [],
       entries: [],
       dailyPlans: [],
+      recurringPlans: [],
+      recurringPlanLogs: [],
+      notes: [],
       examCountdown: {
         title: "2027 考研初试",
         targetDate: "2026-12-19",

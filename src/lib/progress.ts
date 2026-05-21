@@ -6,6 +6,9 @@ import type {
   ExamCountdown,
   MutationResult,
   ProgressEntry,
+  RecurringPlan,
+  RecurringPlanLog,
+  StudyNote,
 } from "../types";
 import { addDays, todayString } from "./date";
 
@@ -20,13 +23,23 @@ export const BOOK_COLORS = [
   { name: "靛蓝", solid: "#5667D8", soft: "#EAEDFF", text: "#3C49A6", border: "#A8B1F0" },
 ];
 
+export const NOTE_COLORS = [
+  { name: "薄荷", bg: "#F0FDF4", border: "#BBF7D0", dot: "#16A34A" },
+  { name: "湖蓝", bg: "#EFF6FF", border: "#BFDBFE", dot: "#2563EB" },
+  { name: "暖杏", bg: "#FFF7ED", border: "#FED7AA", dot: "#EA580C" },
+  { name: "淡紫", bg: "#F5F3FF", border: "#DDD6FE", dot: "#7C3AED" },
+];
+
 export function createEmptyData(): AppData {
   return {
-    version: 3,
+    version: 4,
     books: [],
     entries: [],
     examCountdown: createDefaultExamCountdown(),
     dailyPlans: [],
+    recurringPlans: [],
+    recurringPlanLogs: [],
+    notes: [],
   };
 }
 
@@ -218,6 +231,15 @@ export function deleteBook(data: AppData, bookId: string): AppData {
           }
         : plan,
     ),
+    recurringPlans: data.recurringPlans.map((plan) =>
+      plan.bookId === bookId
+        ? {
+            ...plan,
+            bookId: null,
+            updatedAt: new Date().toISOString(),
+          }
+        : plan,
+    ),
   };
 }
 
@@ -325,6 +347,236 @@ export function deleteDailyPlan(data: AppData, planId: string): AppData {
   return {
     ...data,
     dailyPlans: data.dailyPlans.filter((plan) => plan.id !== planId),
+  };
+}
+
+export function getActiveRecurringPlansForDate(
+  plans: RecurringPlan[],
+  date: string,
+): RecurringPlan[] {
+  return plans
+    .filter((plan) => plan.startDate <= date && (plan.isActive || Boolean(plan.endedAt && date <= plan.endedAt)))
+    .slice()
+    .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+}
+
+export function getRecurringPlanLog(
+  logs: RecurringPlanLog[],
+  recurringPlanId: string,
+  date: string,
+): RecurringPlanLog | null {
+  return (
+    logs.find((log) => log.recurringPlanId === recurringPlanId && log.date === date) ?? null
+  );
+}
+
+export function addRecurringPlan(
+  data: AppData,
+  title: string,
+  bookId: string | null,
+  startDate = todayString(),
+): MutationResult {
+  const trimmedTitle = title.trim();
+
+  if (!trimmedTitle) {
+    return { ok: false, message: "请输入每日习惯内容。" };
+  }
+
+  const now = new Date().toISOString();
+  const plan: RecurringPlan = {
+    id: createId("habit"),
+    title: trimmedTitle,
+    bookId: normalizePlanBookId(data, bookId),
+    isActive: true,
+    startDate,
+    endedAt: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  return {
+    ok: true,
+    data: {
+      ...data,
+      recurringPlans: [...data.recurringPlans, plan],
+    },
+  };
+}
+
+export function updateRecurringPlan(
+  data: AppData,
+  planId: string,
+  title: string,
+  bookId: string | null,
+): MutationResult {
+  const trimmedTitle = title.trim();
+
+  if (!data.recurringPlans.some((plan) => plan.id === planId)) {
+    return { ok: false, message: "没有找到这条每日习惯。" };
+  }
+
+  if (!trimmedTitle) {
+    return { ok: false, message: "请输入每日习惯内容。" };
+  }
+
+  return {
+    ok: true,
+    data: {
+      ...data,
+      recurringPlans: data.recurringPlans.map((plan) =>
+        plan.id === planId
+          ? {
+              ...plan,
+              title: trimmedTitle,
+              bookId: normalizePlanBookId(data, bookId),
+              updatedAt: new Date().toISOString(),
+            }
+          : plan,
+      ),
+    },
+  };
+}
+
+export function toggleRecurringPlanActive(
+  data: AppData,
+  planId: string,
+  date = todayString(),
+): AppData {
+  return {
+    ...data,
+    recurringPlans: data.recurringPlans.map((plan) =>
+      plan.id === planId
+        ? {
+            ...plan,
+            isActive: !plan.isActive,
+            endedAt: plan.isActive ? date : null,
+            updatedAt: new Date().toISOString(),
+          }
+        : plan,
+    ),
+  };
+}
+
+export function toggleRecurringPlanForDate(
+  data: AppData,
+  planId: string,
+  date: string,
+): AppData {
+  const plan = data.recurringPlans.find((item) => item.id === planId);
+  if (!plan) {
+    return data;
+  }
+
+  const now = new Date().toISOString();
+  const existingLog = getRecurringPlanLog(data.recurringPlanLogs, planId, date);
+
+  if (existingLog) {
+    return {
+      ...data,
+      recurringPlanLogs: data.recurringPlanLogs.map((log) =>
+        log.id === existingLog.id
+          ? {
+              ...log,
+              isDone: !log.isDone,
+              updatedAt: now,
+            }
+          : log,
+      ),
+    };
+  }
+
+  return {
+    ...data,
+    recurringPlanLogs: [
+      ...data.recurringPlanLogs,
+      {
+        id: createId("habit_log"),
+        recurringPlanId: planId,
+        date,
+        isDone: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ],
+  };
+}
+
+export function addStudyNote(
+  data: AppData,
+  title: string,
+  body: string,
+  colorIndex?: number,
+): MutationResult {
+  const trimmedTitle = title.trim();
+  const trimmedBody = body.trim();
+
+  if (!trimmedTitle && !trimmedBody) {
+    return { ok: false, message: "便签标题或正文至少填写一项。" };
+  }
+
+  const now = new Date().toISOString();
+  const note: StudyNote = {
+    id: createId("note"),
+    title: trimmedTitle || "复习便签",
+    body: trimmedBody,
+    colorIndex:
+      Number.isFinite(colorIndex) && colorIndex !== undefined
+        ? Math.max(0, Math.floor(colorIndex))
+        : data.notes.length % NOTE_COLORS.length,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  return {
+    ok: true,
+    data: {
+      ...data,
+      notes: [note, ...data.notes],
+    },
+  };
+}
+
+export function updateStudyNote(
+  data: AppData,
+  noteId: string,
+  title: string,
+  body: string,
+  colorIndex: number,
+): MutationResult {
+  const trimmedTitle = title.trim();
+  const trimmedBody = body.trim();
+
+  if (!data.notes.some((note) => note.id === noteId)) {
+    return { ok: false, message: "没有找到这条便签。" };
+  }
+
+  if (!trimmedTitle && !trimmedBody) {
+    return { ok: false, message: "便签标题或正文至少填写一项。" };
+  }
+
+  return {
+    ok: true,
+    data: {
+      ...data,
+      notes: data.notes.map((note) =>
+        note.id === noteId
+          ? {
+              ...note,
+              title: trimmedTitle || "复习便签",
+              body: trimmedBody,
+              colorIndex: Math.max(0, Math.floor(colorIndex)),
+              updatedAt: new Date().toISOString(),
+            }
+          : note,
+      ),
+    },
+  };
+}
+
+export function deleteStudyNote(data: AppData, noteId: string): AppData {
+  return {
+    ...data,
+    notes: data.notes.filter((note) => note.id !== noteId),
   };
 }
 

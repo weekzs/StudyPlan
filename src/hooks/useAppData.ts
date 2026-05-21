@@ -1,0 +1,386 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { AppData, BookStats } from "../types";
+import {
+  addBook,
+  addDailyPlan,
+  addRecurringPlan,
+  addStudyNote,
+  createEmptyData,
+  deleteBook,
+  deleteDailyPlan,
+  deleteProgressEntry,
+  deleteStudyNote,
+  getBookStats,
+  toggleDailyPlan,
+  toggleRecurringPlanActive,
+  toggleRecurringPlanForDate,
+  updateBook,
+  updateDailyPlan,
+  updateRecurringPlan,
+  updateStudyNote,
+  upsertProgressEntry,
+} from "../lib/progress";
+import { loadData, saveData } from "../lib/storage";
+import { monthString, todayString } from "../lib/date";
+
+export type NoticeType = "success" | "error";
+export type Notice = { type: NoticeType; message: string } | null;
+
+export function useAppData() {
+  const today = todayString();
+  const [data, setData] = useState<AppData>(() => createEmptyData());
+  const [isDataLoaded, setIsDataLoaded] = useState(false);
+  const [storageError, setStorageError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [visibleMonth, setVisibleMonth] = useState(() => monthString(today));
+  const [selectedBookId, setSelectedBookId] = useState<string | null>(null);
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [editingBookId, setEditingBookId] = useState<string | null>(null);
+  const [isExamSettingsOpen, setIsExamSettingsOpen] = useState(false);
+  const [notice, setNotice] = useState<Notice>(null);
+
+  useEffect(() => {
+    void loadRemoteData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (selectedBookId && !data.books.some((b) => b.id === selectedBookId)) {
+      setSelectedBookId(null);
+    }
+    if (editingBookId && !data.books.some((b) => b.id === editingBookId)) {
+      setEditingBookId(null);
+    }
+  }, [data.books, editingBookId, selectedBookId]);
+
+  const bookStats: BookStats[] = useMemo(
+    () => data.books.map((book) => getBookStats(book, data.entries, today)),
+    [data.books, data.entries, today],
+  );
+
+  const selectedBook = useMemo(
+    () => data.books.find((b) => b.id === selectedBookId) ?? null,
+    [data.books, selectedBookId],
+  );
+
+  const editingBook = useMemo(
+    () => data.books.find((b) => b.id === editingBookId) ?? null,
+    [data.books, editingBookId],
+  );
+
+  const selectedStats = useMemo(
+    () => (selectedBook ? getBookStats(selectedBook, data.entries, today) : null),
+    [selectedBook, data.entries, today],
+  );
+
+  function showNotice(type: NoticeType, message: string) {
+    setNotice({ type, message });
+    window.setTimeout(() => setNotice(null), 3200);
+  }
+
+  function getStorageErrorMessage(error: unknown): string {
+    return error instanceof Error ? error.message : "数据服务暂时不可用。";
+  }
+
+  const loadRemoteData = useCallback(async () => {
+    setStorageError(null);
+    setIsDataLoaded(false);
+    try {
+      const loaded = await loadData();
+      setData(loaded);
+      setIsDataLoaded(true);
+    } catch (error) {
+      setStorageError(getStorageErrorMessage(error));
+    }
+  }, []);
+
+  async function commitData(nextData: AppData, successMessage?: string): Promise<boolean> {
+    setIsSaving(true);
+    try {
+      await saveData(nextData);
+      setData(nextData);
+      setStorageError(null);
+      if (successMessage) showNotice("success", successMessage);
+      return true;
+    } catch (error) {
+      showNotice("error", getStorageErrorMessage(error));
+      return false;
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  const handleAddBook = useCallback(
+    async (title: string, totalPages: number): Promise<boolean> => {
+      const result = addBook(data, title, totalPages);
+      if (!result.ok) {
+        showNotice("error", result.message);
+        return false;
+      }
+      const newBook = result.data.books.at(-1);
+      const saved = await commitData(result.data, "已添加新的学习项目。");
+      if (saved) {
+        setSelectedBookId(newBook?.id ?? null);
+        setSelectedDate(null);
+      }
+      return saved;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
+  const handleUpdateBook = useCallback(
+    async (bookId: string, title: string, totalPages: number): Promise<boolean> => {
+      const result = updateBook(data, bookId, title, totalPages);
+      if (!result.ok) {
+        showNotice("error", result.message);
+        return false;
+      }
+      const saved = await commitData(result.data, "书籍信息已更新。");
+      if (saved) setEditingBookId(null);
+      return saved;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
+  const handleDeleteBook = useCallback(
+    async (bookId: string) => {
+      const book = data.books.find((b) => b.id === bookId);
+      if (!book || !window.confirm(`删除「${book.title}」及其所有进度记录？`)) return;
+      const saved = await commitData(deleteBook(data, bookId), "已删除学习项目。");
+      if (saved) {
+        setSelectedBookId(null);
+        setSelectedDate(null);
+        setEditingBookId(null);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
+  const handleUpdateExamCountdown = useCallback(
+    async (title: string, targetDate: string): Promise<boolean> => {
+      const trimmed = title.trim();
+      if (!trimmed) {
+        showNotice("error", "请输入考试名称。");
+        return false;
+      }
+      if (!targetDate) {
+        showNotice("error", "请选择考试日期。");
+        return false;
+      }
+      const nextData: AppData = {
+        ...data,
+        examCountdown: { title: trimmed, targetDate, updatedAt: new Date().toISOString() },
+      };
+      const saved = await commitData(nextData, "考研倒计时已更新。");
+      if (saved) setIsExamSettingsOpen(false);
+      return saved;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
+  const handleSaveProgress = useCallback(
+    async (
+      bookId: string,
+      date: string,
+      page: number,
+      manualDailyPages?: number | null,
+    ): Promise<boolean> => {
+      const result = upsertProgressEntry(data, bookId, date, page, manualDailyPages);
+      if (!result.ok) {
+        showNotice("error", result.message);
+        return false;
+      }
+      const saved = await commitData(result.data, "进度已保存，预测日期已刷新。");
+      if (saved) setVisibleMonth(monthString(date));
+      return saved;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
+  const handleDeleteProgress = useCallback(
+    async (entryId: string) => {
+      await commitData(deleteProgressEntry(data, entryId), "记录已删除。");
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
+  const handleAddDailyPlan = useCallback(
+    async (date: string, title: string, bookId: string | null): Promise<boolean> => {
+      const result = addDailyPlan(data, date, title, bookId);
+      if (!result.ok) {
+        showNotice("error", result.message);
+        return false;
+      }
+      return commitData(result.data, "日常计划已添加。");
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
+  const handleUpdateDailyPlan = useCallback(
+    async (planId: string, title: string, bookId: string | null): Promise<boolean> => {
+      const result = updateDailyPlan(data, planId, title, bookId);
+      if (!result.ok) {
+        showNotice("error", result.message);
+        return false;
+      }
+      return commitData(result.data, "日常计划已更新。");
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
+  const handleToggleDailyPlan = useCallback(
+    async (planId: string) => {
+      await commitData(toggleDailyPlan(data, planId));
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
+  const handleDeleteDailyPlan = useCallback(
+    async (planId: string) => {
+      await commitData(deleteDailyPlan(data, planId), "日常计划已删除。");
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
+  const handleAddRecurringPlan = useCallback(
+    async (title: string, bookId: string | null): Promise<boolean> => {
+      const result = addRecurringPlan(data, title, bookId, today);
+      if (!result.ok) {
+        showNotice("error", result.message);
+        return false;
+      }
+      return commitData(result.data, "每日习惯已添加。");
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data, today],
+  );
+
+  const handleUpdateRecurringPlan = useCallback(
+    async (planId: string, title: string, bookId: string | null): Promise<boolean> => {
+      const result = updateRecurringPlan(data, planId, title, bookId);
+      if (!result.ok) {
+        showNotice("error", result.message);
+        return false;
+      }
+      return commitData(result.data, "每日习惯已更新。");
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
+  const handleToggleRecurringPlanActive = useCallback(
+    async (planId: string) => {
+      await commitData(toggleRecurringPlanActive(data, planId), "每日习惯状态已更新。");
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
+  const handleToggleRecurringPlanForDate = useCallback(
+    async (planId: string, date: string) => {
+      await commitData(toggleRecurringPlanForDate(data, planId, date));
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
+  const handleAddStudyNote = useCallback(
+    async (title: string, body: string, colorIndex?: number): Promise<boolean> => {
+      const result = addStudyNote(data, title, body, colorIndex);
+      if (!result.ok) {
+        showNotice("error", result.message);
+        return false;
+      }
+      return commitData(result.data, "复习便签已添加。");
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
+  const handleUpdateStudyNote = useCallback(
+    async (noteId: string, title: string, body: string, colorIndex: number): Promise<boolean> => {
+      const result = updateStudyNote(data, noteId, title, body, colorIndex);
+      if (!result.ok) {
+        showNotice("error", result.message);
+        return false;
+      }
+      return commitData(result.data, "复习便签已更新。");
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
+  const handleDeleteStudyNote = useCallback(
+    async (noteId: string) => {
+      await commitData(deleteStudyNote(data, noteId), "复习便签已删除。");
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
+  const openBookDetail = useCallback((bookId: string) => {
+    setSelectedDate(null);
+    setSelectedBookId(bookId);
+  }, []);
+
+  const openBookEditor = useCallback((bookId: string) => {
+    setSelectedDate(null);
+    setEditingBookId(bookId);
+  }, []);
+
+  const closeBookEditor = useCallback(() => {
+    setEditingBookId(null);
+  }, []);
+
+  return {
+    today,
+    data,
+    isDataLoaded,
+    storageError,
+    isSaving,
+    visibleMonth,
+    selectedBookId,
+    selectedDate,
+    editingBookId,
+    isExamSettingsOpen,
+    notice,
+    bookStats,
+    selectedBook,
+    editingBook,
+    selectedStats,
+    setVisibleMonth,
+    setSelectedDate,
+    setIsExamSettingsOpen,
+    loadRemoteData,
+    openBookDetail,
+    openBookEditor,
+    closeBookEditor,
+    handleAddBook,
+    handleUpdateBook,
+    handleDeleteBook,
+    handleUpdateExamCountdown,
+    handleSaveProgress,
+    handleDeleteProgress,
+    handleAddDailyPlan,
+    handleUpdateDailyPlan,
+    handleToggleDailyPlan,
+    handleDeleteDailyPlan,
+    handleAddRecurringPlan,
+    handleUpdateRecurringPlan,
+    handleToggleRecurringPlanActive,
+    handleToggleRecurringPlanForDate,
+    handleAddStudyNote,
+    handleUpdateStudyNote,
+    handleDeleteStudyNote,
+  };
+}
