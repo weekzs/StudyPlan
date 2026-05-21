@@ -1,36 +1,86 @@
-import type { AppData } from "../types";
+import type { AppData, ProgressEntry } from "../types";
 import { createDefaultExamCountdown, createEmptyData } from "./progress";
 
-const STORAGE_KEY = "study-plan:data:v1";
+const DATA_API_URL = "/api/data";
 
-export function loadData(): AppData {
-  if (typeof window === "undefined") {
-    return createEmptyData();
-  }
+type StoredEntry = Partial<ProgressEntry> & Pick<ProgressEntry, "id" | "bookId" | "date" | "page">;
 
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      return createEmptyData();
-    }
+type StoredData = {
+  version?: number;
+  books?: AppData["books"];
+  entries?: StoredEntry[];
+  examCountdown?: AppData["examCountdown"];
+  dailyPlans?: AppData["dailyPlans"];
+};
 
-    const parsed = JSON.parse(raw) as Partial<AppData>;
+function normalizeEntry(entry: StoredEntry): ProgressEntry {
+  const mode = entry.dailyPagesMode === "manual" ? "manual" : "auto";
+  const dailyPages = Number.isFinite(entry.dailyPages) ? Number(entry.dailyPages) : 0;
+  const manualDailyPages =
+    mode === "manual"
+      ? Number.isFinite(entry.manualDailyPages)
+        ? Number(entry.manualDailyPages)
+        : dailyPages
+      : undefined;
 
-    if (parsed.version !== 1 || !Array.isArray(parsed.books) || !Array.isArray(parsed.entries)) {
-      return createEmptyData();
-    }
-
-    return {
-      version: 1,
-      books: parsed.books,
-      entries: parsed.entries,
-      examCountdown: parsed.examCountdown ?? createDefaultExamCountdown(),
-    };
-  } catch {
-    return createEmptyData();
-  }
+  return {
+    id: entry.id,
+    bookId: entry.bookId,
+    date: entry.date,
+    page: Number.isFinite(entry.page) ? Number(entry.page) : 0,
+    dailyPages,
+    dailyPagesMode: mode,
+    manualDailyPages,
+    baselinePage: Number.isFinite(entry.baselinePage) ? Number(entry.baselinePage) : undefined,
+    createdAt: entry.createdAt ?? new Date().toISOString(),
+    updatedAt: entry.updatedAt ?? new Date().toISOString(),
+  };
 }
 
-export function saveData(data: AppData): void {
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+export function normalizeData(rawData: StoredData): AppData | null {
+  if (!Array.isArray(rawData.books) || !Array.isArray(rawData.entries)) {
+    return null;
+  }
+
+  return {
+    version: 3,
+    books: rawData.books,
+    entries: rawData.entries.map(normalizeEntry),
+    examCountdown: rawData.examCountdown ?? createDefaultExamCountdown(),
+    dailyPlans: Array.isArray(rawData.dailyPlans) ? rawData.dailyPlans : [],
+  };
+}
+
+export async function loadData(): Promise<AppData> {
+  const response = await fetch(DATA_API_URL, {
+    headers: { Accept: "application/json" },
+  });
+
+  if (!response.ok) {
+    throw new Error(`数据服务暂时不可用（${response.status}）。`);
+  }
+
+  const parsed = (await response.json()) as StoredData;
+  const normalized = normalizeData(parsed);
+
+  if (!normalized) {
+    throw new Error("数据文件格式不正确，无法启动应用。");
+  }
+
+  return normalized;
+}
+
+export async function saveData(data: AppData): Promise<void> {
+  const normalized = normalizeData(data) ?? createEmptyData();
+  const response = await fetch(DATA_API_URL, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(normalized),
+  });
+
+  if (!response.ok) {
+    throw new Error(`保存失败，数据服务返回 ${response.status}。`);
+  }
 }

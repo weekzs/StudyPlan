@@ -13,6 +13,9 @@ export type ProgressEntry = {
   date: string;
   page: number;
   dailyPages: number;
+  dailyPagesMode: "auto" | "manual";
+  manualDailyPages?: number;
+  baselinePage?: number;
   createdAt: string;
   updatedAt: string;
 };
@@ -23,11 +26,22 @@ export type ExamCountdown = {
   updatedAt: string;
 };
 
+export type DailyPlan = {
+  id: string;
+  date: string;
+  title: string;
+  bookId: string | null;
+  isDone: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type AppData = {
-  version: 1;
+  version: 3;
   books: Book[];
   entries: ProgressEntry[];
   examCountdown: ExamCountdown;
+  dailyPlans: DailyPlan[];
 };
 
 export type BookStats = {

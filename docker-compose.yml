@@ -1,0 +1,16 @@
+services:
+  study-plan:
+    build: .
+    container_name: study-plan
+    environment:
+      DATA_FILE: /data/study-plan-data.json
+      HOST: 0.0.0.0
+      PORT: 80
+    ports:
+      - "127.0.0.1:50808:80"
+    restart: unless-stopped
+    volumes:
+      - study-plan-data:/data
+
+volumes:
+  study-plan-data:

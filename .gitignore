@@ -2,6 +2,8 @@ node_modules/
 dist/
 .vite/
 .playwright-cli/
+.dev-data/
+data/
 dev-server*.log
 *.local
 npm-debug.log*

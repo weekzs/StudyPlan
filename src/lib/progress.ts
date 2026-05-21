@@ -2,6 +2,7 @@ import type {
   AppData,
   Book,
   BookStats,
+  DailyPlan,
   ExamCountdown,
   MutationResult,
   ProgressEntry,
@@ -21,10 +22,11 @@ export const BOOK_COLORS = [
 
 export function createEmptyData(): AppData {
   return {
-    version: 1,
+    version: 3,
     books: [],
     entries: [],
     examCountdown: createDefaultExamCountdown(),
+    dailyPlans: [],
   };
 }
 
@@ -207,6 +209,122 @@ export function deleteBook(data: AppData, bookId: string): AppData {
     ...data,
     books: data.books.filter((book) => book.id !== bookId),
     entries: data.entries.filter((entry) => entry.bookId !== bookId),
+    dailyPlans: data.dailyPlans.map((plan) =>
+      plan.bookId === bookId
+        ? {
+            ...plan,
+            bookId: null,
+            updatedAt: new Date().toISOString(),
+          }
+        : plan,
+    ),
+  };
+}
+
+export function getPlansForDate(plans: DailyPlan[], date: string): DailyPlan[] {
+  return plans
+    .filter((plan) => plan.date === date)
+    .slice()
+    .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+}
+
+function normalizePlanBookId(data: AppData, bookId: string | null): string | null {
+  if (!bookId) {
+    return null;
+  }
+
+  return data.books.some((book) => book.id === bookId) ? bookId : null;
+}
+
+export function addDailyPlan(
+  data: AppData,
+  date: string,
+  title: string,
+  bookId: string | null,
+): MutationResult {
+  const trimmedTitle = title.trim();
+
+  if (!date) {
+    return { ok: false, message: "请选择计划日期。" };
+  }
+
+  if (!trimmedTitle) {
+    return { ok: false, message: "请输入计划内容。" };
+  }
+
+  const now = new Date().toISOString();
+  const plan: DailyPlan = {
+    id: createId("plan"),
+    date,
+    title: trimmedTitle,
+    bookId: normalizePlanBookId(data, bookId),
+    isDone: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  return {
+    ok: true,
+    data: {
+      ...data,
+      dailyPlans: [...data.dailyPlans, plan],
+    },
+  };
+}
+
+export function updateDailyPlan(
+  data: AppData,
+  planId: string,
+  title: string,
+  bookId: string | null,
+): MutationResult {
+  const trimmedTitle = title.trim();
+
+  if (!data.dailyPlans.some((plan) => plan.id === planId)) {
+    return { ok: false, message: "没有找到这条计划。" };
+  }
+
+  if (!trimmedTitle) {
+    return { ok: false, message: "请输入计划内容。" };
+  }
+
+  return {
+    ok: true,
+    data: {
+      ...data,
+      dailyPlans: data.dailyPlans.map((plan) =>
+        plan.id === planId
+          ? {
+              ...plan,
+              title: trimmedTitle,
+              bookId: normalizePlanBookId(data, bookId),
+              updatedAt: new Date().toISOString(),
+            }
+          : plan,
+      ),
+    },
+  };
+}
+
+export function toggleDailyPlan(data: AppData, planId: string): AppData {
+  return {
+    ...data,
+    dailyPlans: data.dailyPlans.map((plan) =>
+      plan.id === planId
+        ? {
+            ...plan,
+            isDone: !plan.isDone,
+            updatedAt: new Date().toISOString(),
+          }
+        : plan,
+    ),
+  };
+}
+
+export function deleteDailyPlan(data: AppData, planId: string): AppData {
+  return {
+    ...data,
+    dailyPlans: data.dailyPlans.filter((plan) => plan.id !== planId),
   };
 }
 
@@ -215,6 +333,7 @@ export function upsertProgressEntry(
   bookId: string,
   date: string,
   page: number,
+  manualDailyPages?: number | null,
 ): MutationResult {
   const book = data.books.find((item) => item.id === bookId);
 
@@ -226,6 +345,13 @@ export function upsertProgressEntry(
   const previousEntry = getPreviousEntry(data.entries, bookId, date);
   const nextEntry = getNextEntry(data.entries, bookId, date);
   const previousPage = previousEntry?.page ?? 0;
+  const hasManualDailyPages =
+    manualDailyPages !== null &&
+    manualDailyPages !== undefined &&
+    Number.isFinite(manualDailyPages);
+  const normalizedManualDailyPages = hasManualDailyPages
+    ? normalizePage(manualDailyPages as number)
+    : null;
 
   if (!date) {
     return { ok: false, message: "请选择记录日期。" };
@@ -249,14 +375,36 @@ export function upsertProgressEntry(
     };
   }
 
+  if (hasManualDailyPages && (manualDailyPages as number) < 0) {
+    return {
+      ok: false,
+      message: "今天实际新增不能小于 0。",
+    };
+  }
+
+  if (normalizedManualDailyPages !== null && normalizedManualDailyPages > normalizedPage) {
+    return {
+      ok: false,
+      message: "今天实际新增不能大于当前页码。",
+    };
+  }
+
   const now = new Date().toISOString();
   const existingEntry = data.entries.find((entry) => entry.bookId === bookId && entry.date === date);
+  const dailyPages =
+    normalizedManualDailyPages !== null ? normalizedManualDailyPages : normalizedPage - previousPage;
   const nextEntryValue: ProgressEntry = {
     id: existingEntry?.id ?? createId("entry"),
     bookId,
     date,
     page: normalizedPage,
-    dailyPages: normalizedPage - previousPage,
+    dailyPages,
+    dailyPagesMode: normalizedManualDailyPages !== null ? "manual" : "auto",
+    manualDailyPages: normalizedManualDailyPages ?? undefined,
+    baselinePage:
+      normalizedManualDailyPages !== null
+        ? Math.max(normalizedPage - normalizedManualDailyPages, 0)
+        : previousPage,
     createdAt: existingEntry?.createdAt ?? now,
     updatedAt: now,
   };
@@ -299,9 +447,20 @@ function recomputeBookDailyPages(entries: ProgressEntry[], bookId: string): Prog
   let previousPage = 0;
 
   const recomputed = targetEntries.map((entry) => {
-    const dailyPages = entry.page - previousPage;
+    const isManual = entry.dailyPagesMode === "manual";
+    const dailyPages = isManual
+      ? normalizePage(entry.manualDailyPages ?? entry.dailyPages)
+      : entry.page - previousPage;
+    const baselinePage = isManual ? Math.max(entry.page - dailyPages, 0) : previousPage;
+    const dailyPagesMode: ProgressEntry["dailyPagesMode"] = isManual ? "manual" : "auto";
     previousPage = entry.page;
-    return { ...entry, dailyPages };
+    return {
+      ...entry,
+      dailyPages,
+      dailyPagesMode,
+      manualDailyPages: isManual ? dailyPages : undefined,
+      baselinePage,
+    };
   });
 
   const recomputedById = new Map(recomputed.map((entry) => [entry.id, entry]));

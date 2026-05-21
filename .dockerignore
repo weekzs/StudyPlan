@@ -1,0 +1,10 @@
+.git
+.playwright-cli
+.dev-data
+dist
+node_modules
+*.log
+npm-debug.log*
+Dockerfile
+docker-compose.yml
+DOCKER.md

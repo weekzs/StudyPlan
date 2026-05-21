@@ -14,15 +14,7 @@ body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
-  background:
-    linear-gradient(180deg, rgba(247, 248, 251, 0.96), rgba(239, 244, 247, 0.98)),
-    repeating-linear-gradient(
-      90deg,
-      rgba(30, 41, 59, 0.03) 0,
-      rgba(30, 41, 59, 0.03) 1px,
-      transparent 1px,
-      transparent 44px
-    );
+  background: linear-gradient(180deg, #f8fafc 0%, #eef3f6 100%);
   color: #1f2937;
 }
 

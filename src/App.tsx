@@ -17,7 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import type { AppData, Book, BookStats, ExamCountdown, ProgressEntry } from "./types";
+import type { AppData, Book, BookStats, DailyPlan, ExamCountdown, ProgressEntry } from "./types";
 import {
   addDays,
   daysUntil,
@@ -30,11 +30,17 @@ import {
 } from "./lib/date";
 import {
   addBook,
+  addDailyPlan,
+  createEmptyData,
   deleteBook,
+  deleteDailyPlan,
   deleteProgressEntry,
   getBookColor,
   getBookEntries,
+  getPlansForDate,
   getBookStats,
+  toggleDailyPlan,
+  updateDailyPlan,
   updateBook,
   upsertProgressEntry,
 } from "./lib/progress";
@@ -78,9 +84,17 @@ function getExamCountdownState(today: string, targetDate: string) {
   };
 }
 
+function formatEntrySummary(entry: ProgressEntry): string {
+  const prefix = entry.dailyPagesMode === "manual" ? "手动 " : "";
+  return `${prefix}+${Math.max(entry.dailyPages, 0)} 页，到 ${entry.page}`;
+}
+
 export default function App() {
   const today = todayString();
-  const [data, setData] = useState<AppData>(() => loadData());
+  const [data, setData] = useState<AppData>(() => createEmptyData());
+  const [isDataLoaded, setIsDataLoaded] = useState(false);
+  const [storageError, setStorageError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
   const [visibleMonth, setVisibleMonth] = useState(() => monthString(today));
   const [selectedBookId, setSelectedBookId] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
@@ -89,8 +103,8 @@ export default function App() {
   const [notice, setNotice] = useState<Notice>(null);
 
   useEffect(() => {
-    saveData(data);
-  }, [data]);
+    void loadRemoteData();
+  }, []);
 
   useEffect(() => {
     if (selectedBookId && !data.books.some((book) => book.id === selectedBookId)) {
@@ -130,7 +144,43 @@ export default function App() {
     setEditingBookId(null);
   }
 
-  function handleAddBook(title: string, totalPages: number): boolean {
+  function getStorageErrorMessage(error: unknown): string {
+    return error instanceof Error ? error.message : "数据服务暂时不可用。";
+  }
+
+  async function loadRemoteData() {
+    setStorageError(null);
+    setIsDataLoaded(false);
+
+    try {
+      const loadedData = await loadData();
+      setData(loadedData);
+      setIsDataLoaded(true);
+    } catch (error) {
+      setStorageError(getStorageErrorMessage(error));
+    }
+  }
+
+  async function commitData(nextData: AppData, successMessage?: string): Promise<boolean> {
+    setIsSaving(true);
+
+    try {
+      await saveData(nextData);
+      setData(nextData);
+      setStorageError(null);
+      if (successMessage) {
+        showNotice("success", successMessage);
+      }
+      return true;
+    } catch (error) {
+      showNotice("error", getStorageErrorMessage(error));
+      return false;
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function handleAddBook(title: string, totalPages: number): Promise<boolean> {
     const result = addBook(data, title, totalPages);
 
     if (!result.ok) {
@@ -139,14 +189,15 @@ export default function App() {
     }
 
     const newBook = result.data.books.at(-1);
-    setData(result.data);
-    setSelectedBookId(newBook?.id ?? null);
-    setSelectedDate(null);
-    showNotice("success", "已添加新的学习项目。");
-    return true;
+    const saved = await commitData(result.data, "已添加新的学习项目。");
+    if (saved) {
+      setSelectedBookId(newBook?.id ?? null);
+      setSelectedDate(null);
+    }
+    return saved;
   }
 
-  function handleUpdateBook(bookId: string, title: string, totalPages: number): boolean {
+  async function handleUpdateBook(bookId: string, title: string, totalPages: number): Promise<boolean> {
     const result = updateBook(data, bookId, title, totalPages);
 
     if (!result.ok) {
@@ -154,26 +205,28 @@ export default function App() {
       return false;
     }
 
-    setData(result.data);
-    setEditingBookId(null);
-    showNotice("success", "书籍信息已更新。");
-    return true;
+    const saved = await commitData(result.data, "书籍信息已更新。");
+    if (saved) {
+      setEditingBookId(null);
+    }
+    return saved;
   }
 
-  function handleDeleteBook(bookId: string) {
+  async function handleDeleteBook(bookId: string) {
     const book = data.books.find((item) => item.id === bookId);
     if (!book || !window.confirm(`删除「${book.title}」及其所有进度记录？`)) {
       return;
     }
 
-    setData(deleteBook(data, bookId));
-    setSelectedBookId(null);
-    setSelectedDate(null);
-    setEditingBookId(null);
-    showNotice("success", "已删除学习项目。");
+    const saved = await commitData(deleteBook(data, bookId), "已删除学习项目。");
+    if (saved) {
+      setSelectedBookId(null);
+      setSelectedDate(null);
+      setEditingBookId(null);
+    }
   }
 
-  function handleUpdateExamCountdown(title: string, targetDate: string): boolean {
+  async function handleUpdateExamCountdown(title: string, targetDate: string): Promise<boolean> {
     const trimmedTitle = title.trim();
 
     if (!trimmedTitle) {
@@ -186,48 +239,93 @@ export default function App() {
       return false;
     }
 
-    setData({
+    const nextData = {
       ...data,
       examCountdown: {
         title: trimmedTitle,
         targetDate,
         updatedAt: new Date().toISOString(),
       },
-    });
-    setIsExamSettingsOpen(false);
-    showNotice("success", "考研倒计时已更新。");
-    return true;
+    };
+    const saved = await commitData(nextData, "考研倒计时已更新。");
+    if (saved) {
+      setIsExamSettingsOpen(false);
+    }
+    return saved;
   }
 
-  function handleSaveProgress(bookId: string, date: string, page: number): boolean {
-    const result = upsertProgressEntry(data, bookId, date, page);
+  async function handleSaveProgress(
+    bookId: string,
+    date: string,
+    page: number,
+    manualDailyPages?: number | null,
+  ): Promise<boolean> {
+    const result = upsertProgressEntry(data, bookId, date, page, manualDailyPages);
 
     if (!result.ok) {
       showNotice("error", result.message);
       return false;
     }
 
-    setData(result.data);
-    setVisibleMonth(monthString(date));
-    showNotice("success", "进度已保存，预测日期已刷新。");
-    return true;
+    const saved = await commitData(result.data, "进度已保存，预测日期已刷新。");
+    if (saved) {
+      setVisibleMonth(monthString(date));
+    }
+    return saved;
   }
 
-  function handleDeleteProgress(entryId: string) {
-    setData(deleteProgressEntry(data, entryId));
-    showNotice("success", "记录已删除。");
+  async function handleDeleteProgress(entryId: string) {
+    await commitData(deleteProgressEntry(data, entryId), "记录已删除。");
+  }
+
+  async function handleAddDailyPlan(
+    date: string,
+    title: string,
+    bookId: string | null,
+  ): Promise<boolean> {
+    const result = addDailyPlan(data, date, title, bookId);
+
+    if (!result.ok) {
+      showNotice("error", result.message);
+      return false;
+    }
+
+    return commitData(result.data, "日常计划已添加。");
+  }
+
+  async function handleUpdateDailyPlan(
+    planId: string,
+    title: string,
+    bookId: string | null,
+  ): Promise<boolean> {
+    const result = updateDailyPlan(data, planId, title, bookId);
+
+    if (!result.ok) {
+      showNotice("error", result.message);
+      return false;
+    }
+
+    return commitData(result.data, "日常计划已更新。");
+  }
+
+  async function handleToggleDailyPlan(planId: string) {
+    await commitData(toggleDailyPlan(data, planId));
+  }
+
+  async function handleDeleteDailyPlan(planId: string) {
+    await commitData(deleteDailyPlan(data, planId), "日常计划已删除。");
   }
 
   return (
     <div className="min-h-screen">
-      <header className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/88 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-4 sm:px-6">
+      <header className="sticky top-0 z-20 border-b border-slate-200/70 bg-white/90 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <button
             className="flex items-center gap-3 text-left"
             onClick={() => setSelectedBookId(null)}
             type="button"
           >
-            <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-emerald-600 text-white shadow-soft">
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 text-white shadow-soft">
               <BookOpen className="h-5 w-5" />
             </span>
             <span>
@@ -236,15 +334,17 @@ export default function App() {
             </span>
           </button>
 
-          <div className="hidden items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600 sm:flex">
+          <div className="hidden items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600 sm:flex">
             <CalendarDays className="h-4 w-4 text-blue-600" />
             今天是 {formatShortDate(today)}
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-        {selectedBook && selectedStats ? (
+      <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6">
+        {!isDataLoaded ? (
+          <StorageState error={storageError} onRetry={loadRemoteData} />
+        ) : selectedBook && selectedStats ? (
           <BookDetailView
             book={selectedBook}
             data={data}
@@ -282,21 +382,33 @@ export default function App() {
         )}
       </main>
 
-      {selectedDate ? (
+      {isSaving ? (
+        <div className="fixed right-4 top-20 z-50 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600 shadow-soft">
+          正在保存到 Docker 数据卷...
+        </div>
+      ) : null}
+
+      {isDataLoaded && selectedDate ? (
         <DateDrawer
           date={selectedDate}
           books={selectedBook ? [selectedBook] : data.books}
+          allBooks={data.books}
           entries={data.entries}
+          dailyPlans={data.dailyPlans}
           today={today}
+          onAddPlan={handleAddDailyPlan}
           onClose={() => setSelectedDate(null)}
+          onDeletePlan={handleDeleteDailyPlan}
           onOpenBook={(bookId) => {
             setSelectedDate(null);
             setSelectedBookId(bookId);
           }}
+          onTogglePlan={handleToggleDailyPlan}
+          onUpdatePlan={handleUpdateDailyPlan}
         />
       ) : null}
 
-      {editingBook ? (
+      {isDataLoaded && editingBook ? (
         <BookEditModal
           book={editingBook}
           entries={data.entries}
@@ -305,7 +417,7 @@ export default function App() {
         />
       ) : null}
 
-      {isExamSettingsOpen ? (
+      {isDataLoaded && isExamSettingsOpen ? (
         <ExamSettingsModal
           countdown={data.examCountdown}
           onClose={() => setIsExamSettingsOpen(false)}
@@ -325,6 +437,43 @@ export default function App() {
         </div>
       ) : null}
     </div>
+  );
+}
+
+function StorageState({
+  error,
+  onRetry,
+}: {
+  error: string | null;
+  onRetry: () => void;
+}) {
+  return (
+    <section className="mx-auto mt-10 max-w-xl rounded-lg border border-slate-200 bg-white p-6 text-center shadow-panel">
+      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
+        <Save className="h-5 w-5" />
+      </div>
+      <h1 className="mt-4 text-xl font-semibold text-slate-950">
+        {error ? "数据服务不可用" : "正在连接数据服务"}
+      </h1>
+      <p className="mt-2 text-sm leading-6 text-slate-500">
+        {error
+          ? "正式部署模式下，数据只写入 Docker 数据卷。请确认 Docker 服务正在运行，然后重试。"
+          : "正在从 /api/data 读取书籍、进度、计划和倒计时数据。"}
+      </p>
+      {error ? (
+        <div className="mt-4 rounded-md border border-rose-100 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+          {error}
+        </div>
+      ) : null}
+      <button
+        className="mt-5 inline-flex items-center justify-center gap-2 rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800"
+        onClick={onRetry}
+        type="button"
+      >
+        <Save className="h-4 w-4" />
+        重新连接
+      </button>
+    </section>
   );
 }
 
@@ -348,7 +497,7 @@ function DashboardView({
   visibleMonth: string;
   selectedDate: string | null;
   examCountdown: ExamCountdown;
-  onAddBook: (title: string, totalPages: number) => boolean;
+  onAddBook: (title: string, totalPages: number) => Promise<boolean>;
   onSelectBook: (bookId: string) => void;
   onEditBook: (bookId: string) => void;
   onOpenExamSettings: () => void;
@@ -356,6 +505,7 @@ function DashboardView({
   onDateSelect: (date: string) => void;
 }) {
   const completedCount = stats.filter((item) => item.isComplete).length;
+  const activeCount = stats.length - completedCount;
   const todayPages = stats.reduce((sum, item) => sum + Math.max(item.todayPages, 0), 0);
   const projectedThisWeek = stats.filter((item) => {
     if (!item.completionDate || item.completionKind !== "projected") {
@@ -363,71 +513,86 @@ function DashboardView({
     }
     return item.completionDate <= addDays(today, 7);
   }).length;
+  const nextCompletion = stats
+    .filter((item) => item.completionDate && item.completionKind === "projected")
+    .slice()
+    .sort((left, right) => (left.completionDate ?? "").localeCompare(right.completionDate ?? ""))[0];
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_420px]">
-      <section className="space-y-5">
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+    <div className="space-y-5">
+      <section className="rounded-lg border border-slate-200 bg-white/90 p-3 shadow-soft">
+        <div className="grid gap-3 lg:grid-cols-[260px_minmax(0,1fr)]">
           <ExamCountdownCard
             countdown={examCountdown}
             today={today}
             onOpenSettings={onOpenExamSettings}
           />
-          <StatCard
-            icon={<Library className="h-5 w-5" />}
-            label="学习项目"
-            value={`${data.books.length}`}
-            hint="书籍与科目"
-          />
-          <StatCard
-            icon={<CheckCircle2 className="h-5 w-5" />}
-            label="已完成"
-            value={`${completedCount}`}
-            hint="到达总页数"
-          />
-          <StatCard
-            icon={<ListChecks className="h-5 w-5" />}
-            label="今日新增"
-            value={`${todayPages}`}
-            hint="所有项目合计页"
-          />
-          <StatCard
-            icon={<Clock3 className="h-5 w-5" />}
-            label="7 天内预计完成"
-            value={`${projectedThisWeek}`}
-            hint="按今天速度"
-          />
-        </div>
-
-        <div className="grid gap-5 xl:grid-cols-[320px_minmax(0,1fr)]">
-          <AddBookPanel onAddBook={onAddBook} />
-          <div className="space-y-4">
-            <div className="flex items-end justify-between gap-3">
-              <div>
-                <h1 className="text-2xl font-semibold text-slate-950">书架总览</h1>
-                <p className="mt-1 text-sm text-slate-500">点击项目进入详情，记录今天读到第几页。</p>
-              </div>
-            </div>
-
-            {stats.length > 0 ? (
-              <div className="grid gap-4 md:grid-cols-2">
-                {stats.map((item) => (
-                  <BookCard
-                    key={item.book.id}
-                    stats={item}
-                    onEdit={onEditBook}
-                    onOpen={onSelectBook}
-                  />
-                ))}
-              </div>
-            ) : (
-              <EmptyState />
-            )}
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard
+              icon={<Library className="h-4 w-4" />}
+              label="学习项目"
+              value={`${data.books.length}`}
+              hint={`${activeCount} 个进行中`}
+            />
+            <StatCard
+              icon={<ListChecks className="h-4 w-4" />}
+              label="今日新增"
+              value={`${todayPages}`}
+              hint="所有项目合计页"
+            />
+            <StatCard
+              icon={<Clock3 className="h-4 w-4" />}
+              label="7 天内预计"
+              value={`${projectedThisWeek}`}
+              hint="按今天速度"
+            />
+            <StatCard
+              icon={<CheckCircle2 className="h-4 w-4" />}
+              label="下一项完成"
+              value={nextCompletion?.completionDate ? formatShortDate(nextCompletion.completionDate) : "暂无"}
+              hint={nextCompletion?.book.title ?? `${completedCount} 项已完成`}
+            />
           </div>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs text-slate-500">
+          <span>今天是 {formatShortDate(today)}，继续按实际新增速度更新预测。</span>
+          <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-100 bg-emerald-50 px-2 py-1 font-medium text-emerald-700">
+            <Save className="h-3.5 w-3.5" />
+            数据已保存到 Docker 数据卷
+          </span>
         </div>
       </section>
 
-      <section className="space-y-4">
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_430px]">
+        <section className="space-y-4">
+          <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+            <div>
+              <h1 className="text-2xl font-semibold text-slate-950">书架总览</h1>
+              <p className="mt-1 text-sm text-slate-500">每天录入当前页，列表和日历会一起更新。</p>
+            </div>
+            <div className="text-sm text-slate-500">
+              {stats.length > 0 ? `${stats.length} 个学习项目` : "先添加第一个学习项目"}
+            </div>
+          </div>
+
+          <AddBookPanel onAddBook={onAddBook} />
+
+          {stats.length > 0 ? (
+            <div className="space-y-2">
+              {stats.map((item) => (
+                <BookCard
+                  key={item.book.id}
+                  stats={item}
+                  onEdit={onEditBook}
+                  onOpen={onSelectBook}
+                />
+              ))}
+            </div>
+          ) : (
+            <EmptyState />
+          )}
+        </section>
+
         <CalendarPanel
           title="预计完成日历"
           subtitle="完成标签会随着今天输入的页数自动移动"
@@ -439,7 +604,7 @@ function DashboardView({
           onMonthChange={onMonthChange}
           onDateSelect={onDateSelect}
         />
-      </section>
+      </div>
     </div>
   );
 }
@@ -470,8 +635,13 @@ function BookDetailView({
   onMonthChange: (month: string) => void;
   onDateSelect: (date: string) => void;
   onEditBook: (bookId: string) => void;
-  onSaveProgress: (bookId: string, date: string, page: number) => boolean;
-  onUpdateBook: (bookId: string, title: string, totalPages: number) => boolean;
+  onSaveProgress: (
+    bookId: string,
+    date: string,
+    page: number,
+    manualDailyPages?: number | null,
+  ) => Promise<boolean>;
+  onUpdateBook: (bookId: string, title: string, totalPages: number) => Promise<boolean>;
   onDeleteBook: (bookId: string) => void;
   onDeleteProgress: (entryId: string) => void;
 }) {
@@ -479,23 +649,29 @@ function BookDetailView({
   const entries = getBookEntries(data.entries, book.id).slice().reverse();
   const [draftDate, setDraftDate] = useState(today);
   const [draftPage, setDraftPage] = useState(String(stats.latestEntry?.page ?? 0));
+  const [draftManualDailyPages, setDraftManualDailyPages] = useState("");
 
   useEffect(() => {
     setDraftDate(today);
     setDraftPage(String(stats.latestEntry?.page ?? 0));
+    setDraftManualDailyPages("");
   }, [book.id, book.title, book.totalPages, stats.latestEntry?.page, today]);
 
-  function submitProgress(event: FormEvent<HTMLFormElement>) {
+  async function submitProgress(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const saved = onSaveProgress(book.id, draftDate, Number(draftPage));
+    const manualDailyPages =
+      draftManualDailyPages.trim() === "" ? null : Number(draftManualDailyPages);
+    const saved = await onSaveProgress(book.id, draftDate, Number(draftPage), manualDailyPages);
     if (saved) {
       setDraftPage(String(Number(draftPage)));
+      setDraftManualDailyPages("");
     }
   }
 
   function useEntryForEdit(entry: ProgressEntry) {
     setDraftDate(entry.date);
     setDraftPage(String(entry.page));
+    setDraftManualDailyPages(entry.dailyPagesMode === "manual" ? String(entry.dailyPages) : "");
   }
 
   return (
@@ -607,6 +783,20 @@ function BookDetailView({
                   value={draftPage}
                 />
               </label>
+              <label className="block text-sm font-medium text-slate-700">
+                今天实际新增（可选）
+                <input
+                  className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-950 transition focus:border-blue-400 focus:bg-white"
+                  min={0}
+                  onChange={(event) => setDraftManualDailyPages(event.target.value)}
+                  placeholder="漏记昨天时，例如填 1"
+                  type="number"
+                  value={draftManualDailyPages}
+                />
+                <span className="mt-1 block text-xs leading-5 text-slate-500">
+                  留空按最近一次记录自动算；填写后，今天预测速度按这个数。
+                </span>
+              </label>
               <button
                 className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white transition hover:-translate-y-0.5 hover:bg-slate-800"
                 type="submit"
@@ -654,31 +844,33 @@ function ExamCountdownCard({
 
   return (
     <div
-      className={`rounded-lg border p-4 shadow-soft sm:col-span-2 xl:col-span-1 ${
+      className={`rounded-lg border px-3 py-3 ${
         isExpired
-          ? "border-amber-200 bg-amber-50"
-          : "border-emerald-200 bg-gradient-to-br from-emerald-50 to-white"
+          ? "border-amber-200 bg-amber-50/80"
+          : "border-emerald-100 bg-emerald-50/70"
       }`}
     >
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2 text-sm font-medium text-slate-600">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 text-xs font-medium text-slate-600">
             <Clock3 className={`h-4 w-4 ${isExpired ? "text-amber-700" : "text-emerald-700"}`} />
             考研倒计时
           </div>
-          <div className="mt-2 text-3xl font-semibold text-slate-950">{state.label}</div>
-          <div className="mt-1 text-xs text-slate-500">{state.hint}</div>
+          <div className="mt-1 flex items-end gap-2">
+            <div className="text-2xl font-semibold leading-none text-slate-950">{state.label}</div>
+            <div className="pb-0.5 text-xs text-slate-500">{state.hint}</div>
+          </div>
         </div>
         <button
           aria-label="设置考研倒计时"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/80 bg-white text-slate-600 shadow-soft transition hover:-translate-y-0.5 hover:text-slate-950"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-white/80 bg-white/90 text-slate-600 shadow-soft transition-transform hover:-translate-y-0.5 hover:text-slate-950"
           onClick={onOpenSettings}
           type="button"
         >
           <Settings2 className="h-4 w-4" />
         </button>
       </div>
-      <div className="mt-4 rounded-md bg-white/80 px-3 py-2">
+      <div className="mt-3 rounded-md bg-white/70 px-2.5 py-2">
         <div className="truncate text-sm font-semibold text-slate-900">{countdown.title}</div>
         <div className="mt-0.5 text-xs text-slate-500">
           目标日期 {formatShortDate(countdown.targetDate)}，可随时修改
@@ -700,24 +892,28 @@ function StatCard({
   icon?: ReactNode;
 }) {
   return (
-    <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-soft">
-      <div className="flex items-center justify-between gap-3 text-sm text-slate-500">
+    <div className="rounded-lg border border-slate-100 bg-slate-50/80 px-3 py-3">
+      <div className="flex items-center justify-between gap-3 text-xs text-slate-500">
         <span>{label}</span>
         {icon ? <span className="text-slate-400">{icon}</span> : null}
       </div>
-      <div className="mt-2 text-2xl font-semibold text-slate-950">{value}</div>
-      <div className="mt-1 text-xs text-slate-500">{hint}</div>
+      <div className="mt-1 truncate text-xl font-semibold text-slate-950">{value}</div>
+      <div className="mt-0.5 truncate text-xs text-slate-500">{hint}</div>
     </div>
   );
 }
 
-function AddBookPanel({ onAddBook }: { onAddBook: (title: string, totalPages: number) => boolean }) {
+function AddBookPanel({
+  onAddBook,
+}: {
+  onAddBook: (title: string, totalPages: number) => Promise<boolean>;
+}) {
   const [title, setTitle] = useState("");
   const [totalPages, setTotalPages] = useState("");
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const saved = onAddBook(title, Number(totalPages));
+    const saved = await onAddBook(title, Number(totalPages));
     if (saved) {
       setTitle("");
       setTotalPages("");
@@ -725,44 +921,37 @@ function AddBookPanel({ onAddBook }: { onAddBook: (title: string, totalPages: nu
   }
 
   return (
-    <form className="rounded-lg border border-slate-200 bg-white p-5 shadow-panel" onSubmit={submit}>
-      <div className="flex items-center gap-2">
-        <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
-          <Plus className="h-4 w-4" />
-        </span>
-        <div>
-          <h2 className="font-semibold text-slate-950">添加书籍/科目</h2>
-          <p className="text-sm text-slate-500">第一条记录会从 0 页开始计算。</p>
-        </div>
-      </div>
-
-      <div className="mt-5 space-y-4">
-        <label className="block text-sm font-medium text-slate-700">
+    <form
+      className="rounded-lg border border-slate-200 bg-white/90 p-3 shadow-soft"
+      onSubmit={submit}
+    >
+      <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_140px_auto] md:items-end">
+        <label className="block text-xs font-medium text-slate-600">
           书名/科目名
           <input
-            className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-950 transition focus:border-emerald-400 focus:bg-white"
+            className="mt-1.5 w-full rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-950 transition focus:border-emerald-400 focus:bg-white"
             onChange={(event) => setTitle(event.target.value)}
             placeholder="例如：高数、英语阅读"
             value={title}
           />
         </label>
-        <label className="block text-sm font-medium text-slate-700">
+        <label className="block text-xs font-medium text-slate-600">
           总页数
           <input
-            className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-950 transition focus:border-emerald-400 focus:bg-white"
+            className="mt-1.5 w-full rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-950 transition focus:border-emerald-400 focus:bg-white"
             min={1}
             onChange={(event) => setTotalPages(event.target.value)}
-            placeholder="例如：300"
+            placeholder="300"
             type="number"
             value={totalPages}
           />
         </label>
         <button
-          className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:-translate-y-0.5 hover:bg-emerald-800"
+          className="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-emerald-700 px-4 text-sm font-semibold text-white transition hover:bg-emerald-800"
           type="submit"
         >
           <Plus className="h-4 w-4" />
-          添加到书架
+          添加
         </button>
       </div>
     </form>
@@ -784,60 +973,56 @@ function BookCard({
     : "今天还没有有效速度";
 
   return (
-    <article className="rounded-lg border border-slate-200 bg-white p-4 shadow-soft transition hover:-translate-y-1 hover:shadow-panel">
-      <div className="flex items-start justify-between gap-3">
+    <article className="rounded-lg border border-slate-200 bg-white px-3 py-3 shadow-soft transition hover:border-slate-300 hover:shadow-panel">
+      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_250px_auto] lg:items-center">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span
-              className="h-3 w-3 shrink-0 rounded-full"
+              className="h-2.5 w-2.5 shrink-0 rounded-full"
               style={{ backgroundColor: color.solid }}
             />
-            <h2 className="truncate text-lg font-semibold text-slate-950">{stats.book.title}</h2>
+            <h2 className="truncate text-base font-semibold text-slate-950">{stats.book.title}</h2>
+            <span
+              className="rounded-md border px-1.5 py-0.5 text-xs font-semibold"
+              style={{ backgroundColor: color.soft, borderColor: color.border, color: color.text }}
+            >
+              {stats.progressPercent}%
+            </span>
           </div>
-          <p className="mt-1 text-sm text-slate-500">
-            {stats.currentPage} / {stats.book.totalPages} 页
-          </p>
+          <div className="mt-1 text-sm text-slate-500">
+            {stats.currentPage} / {stats.book.totalPages} 页 · {completionText}
+          </div>
+          <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-100">
+            <div
+              className="h-full rounded-full transition-all duration-500"
+              style={{ width: `${stats.progressPercent}%`, backgroundColor: color.solid }}
+            />
+          </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <span
-            className="rounded-md border px-2 py-1 text-xs font-semibold"
-            style={{ backgroundColor: color.soft, borderColor: color.border, color: color.text }}
-          >
-            {stats.progressPercent}%
-          </span>
+
+        <div className="grid grid-cols-3 gap-2 text-sm">
+          <MiniMetric label="今日" value={`${Math.max(stats.todayPages, 0)} 页`} />
+          <MiniMetric label="剩余" value={`${stats.remainingPages} 页`} />
+          <MiniMetric label="还需" value={stats.projectedDays !== null ? `${stats.projectedDays} 天` : "暂无"} />
+        </div>
+
+        <div className="flex shrink-0 gap-2">
           <button
             aria-label={`编辑 ${stats.book.title}`}
-            className="flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 text-slate-500 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950"
+            className="flex h-9 w-9 items-center justify-center rounded-md border border-slate-200 text-slate-500 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950"
             onClick={() => onEdit(stats.book.id)}
             type="button"
           >
             <Edit3 className="h-4 w-4" />
           </button>
+          <button
+            className="h-9 rounded-md bg-slate-950 px-3 text-sm font-semibold text-white transition hover:bg-slate-800"
+            onClick={() => onOpen(stats.book.id)}
+            type="button"
+          >
+            记录
+          </button>
         </div>
-      </div>
-
-      <div className="mt-4 h-2.5 overflow-hidden rounded-full bg-slate-100">
-        <div
-          className="h-full rounded-full transition-all duration-500"
-          style={{ width: `${stats.progressPercent}%`, backgroundColor: color.solid }}
-        />
-      </div>
-
-      <div className="mt-4 grid grid-cols-3 gap-2 text-sm">
-        <MiniMetric label="今日" value={`${Math.max(stats.todayPages, 0)} 页`} />
-        <MiniMetric label="剩余" value={`${stats.remainingPages} 页`} />
-        <MiniMetric label="还需" value={stats.projectedDays !== null ? `${stats.projectedDays} 天` : "暂无"} />
-      </div>
-
-      <div className="mt-4 flex items-center justify-between gap-3">
-        <div className="text-sm text-slate-600">{completionText}</div>
-        <button
-          className="rounded-lg bg-slate-950 px-3 py-2 text-sm font-semibold text-white transition hover:bg-slate-800"
-          onClick={() => onOpen(stats.book.id)}
-          type="button"
-        >
-          记录
-        </button>
       </div>
     </article>
   );
@@ -845,9 +1030,9 @@ function BookCard({
 
 function MiniMetric({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-md bg-slate-50 px-2 py-2">
+    <div className="rounded-md bg-slate-50 px-2 py-1.5">
       <div className="text-xs text-slate-500">{label}</div>
-      <div className="mt-0.5 font-semibold text-slate-900">{value}</div>
+      <div className="mt-0.5 truncate font-semibold text-slate-900">{value}</div>
     </div>
   );
 }
@@ -894,7 +1079,7 @@ function CalendarPanel({
   const booksById = useMemo(() => new Map(books.map((book) => [book.id, book])), [books]);
 
   return (
-    <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-panel">
+    <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-soft xl:sticky xl:top-24">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h2 className="text-lg font-semibold text-slate-950">{title}</h2>
@@ -903,7 +1088,7 @@ function CalendarPanel({
         <div className="flex items-center gap-2">
           <button
             aria-label="上个月"
-            className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-700 transition hover:bg-slate-50"
+            className="flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 text-slate-700 transition hover:bg-slate-50"
             onClick={() => onMonthChange(shiftMonth(month, -1))}
             type="button"
           >
@@ -914,7 +1099,7 @@ function CalendarPanel({
           </div>
           <button
             aria-label="下个月"
-            className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-700 transition hover:bg-slate-50"
+            className="flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 text-slate-700 transition hover:bg-slate-50"
             onClick={() => onMonthChange(shiftMonth(month, 1))}
             type="button"
           >
@@ -923,9 +1108,9 @@ function CalendarPanel({
         </div>
       </div>
 
-      <div className="mt-4 grid grid-cols-7 gap-1 text-center text-xs font-semibold text-slate-500">
+      <div className="mt-3 grid grid-cols-7 gap-1 text-center text-xs font-semibold text-slate-500">
         {WEEKDAYS.map((day) => (
-          <div key={day} className="py-2">
+          <div key={day} className="py-1.5">
             {day}
           </div>
         ))}
@@ -945,14 +1130,14 @@ function CalendarPanel({
 
           return (
             <button
-              className={`min-h-28 rounded-lg border p-2 text-left transition hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-soft ${
+              className={`min-h-[82px] rounded-md border p-2 text-left transition hover:border-blue-300 hover:bg-blue-50/40 ${
                 isSelected
                   ? "border-blue-400 bg-blue-50"
                   : isToday
-                    ? "border-emerald-300 bg-emerald-50/80"
+                    ? "border-emerald-300 bg-emerald-50/70"
                     : day.inMonth
                       ? "border-slate-200 bg-white"
-                      : "border-slate-100 bg-slate-50/70 text-slate-400"
+                      : "border-slate-100 bg-slate-50/60 text-slate-400"
               }`}
               key={day.date}
               onClick={() => onDateSelect(day.date)}
@@ -963,18 +1148,18 @@ function CalendarPanel({
                   {day.dayNumber}
                 </span>
                 {totalRead > 0 ? (
-                  <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
                     +{totalRead}
                   </span>
                 ) : null}
               </div>
 
-              <div className="mt-2 space-y-1">
+              <div className="mt-1.5 space-y-1">
                 {visibleCompletions.map((item) => {
                   const color = getBookColor(item.book);
                   return (
                     <div
-                      className="truncate rounded-md border px-1.5 py-1 text-[11px] font-semibold"
+                      className="truncate rounded border px-1.5 py-0.5 text-[10px] font-semibold"
                       key={`${item.book.id}-${day.date}`}
                       style={{
                         backgroundColor: color.soft,
@@ -987,7 +1172,7 @@ function CalendarPanel({
                   );
                 })}
                 {extraCount > 0 ? (
-                  <div className="rounded-md bg-slate-100 px-1.5 py-1 text-[11px] font-semibold text-slate-600">
+                  <div className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
                     +{extraCount}
                   </div>
                 ) : null}
@@ -999,7 +1184,7 @@ function CalendarPanel({
                   const color = getBookColor(book);
                   return (
                     <div
-                      className="truncate text-[11px] text-slate-500"
+                      className="truncate text-[10px] text-slate-500"
                       key={entry.id}
                       style={{ color: color.text }}
                     >
@@ -1019,44 +1204,286 @@ function CalendarPanel({
 function DateDrawer({
   date,
   books,
+  allBooks,
   entries,
+  dailyPlans,
   today,
+  onAddPlan,
   onClose,
+  onDeletePlan,
   onOpenBook,
+  onTogglePlan,
+  onUpdatePlan,
 }: {
   date: string;
   books: Book[];
+  allBooks: Book[];
   entries: ProgressEntry[];
+  dailyPlans: DailyPlan[];
   today: string;
+  onAddPlan: (date: string, title: string, bookId: string | null) => Promise<boolean>;
   onClose: () => void;
+  onDeletePlan: (planId: string) => void;
   onOpenBook: (bookId: string) => void;
+  onTogglePlan: (planId: string) => void;
+  onUpdatePlan: (planId: string, title: string, bookId: string | null) => Promise<boolean>;
 }) {
   const bookIds = new Set(books.map((book) => book.id));
   const booksById = new Map(books.map((book) => [book.id, book]));
+  const allBooksById = new Map(allBooks.map((book) => [book.id, book]));
   const dayEntries = entries.filter((entry) => entry.date === date && bookIds.has(entry.bookId));
+  const dayPlans = getPlansForDate(dailyPlans, date);
   const completionStats = books
     .map((book) => getBookStats(book, entries, today))
     .filter((item) => item.completionDate === date);
+  const [newPlanTitle, setNewPlanTitle] = useState("");
+  const [newPlanBookId, setNewPlanBookId] = useState("");
+  const [isAddingPlan, setIsAddingPlan] = useState(false);
+  const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState("");
+  const [editingBookId, setEditingBookId] = useState("");
+
+  useEffect(() => {
+    setNewPlanTitle("");
+    setNewPlanBookId("");
+    setIsAddingPlan(false);
+    setEditingPlanId(null);
+    setEditingTitle("");
+    setEditingBookId("");
+  }, [date]);
+
+  async function submitNewPlan(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const saved = await onAddPlan(date, newPlanTitle, newPlanBookId || null);
+
+    if (saved) {
+      setNewPlanTitle("");
+      setNewPlanBookId("");
+      setIsAddingPlan(false);
+    }
+  }
+
+  function startEditingPlan(plan: DailyPlan) {
+    setEditingPlanId(plan.id);
+    setEditingTitle(plan.title);
+    setEditingBookId(plan.bookId ?? "");
+  }
+
+  async function submitPlanEdit(event: FormEvent<HTMLFormElement>, planId: string) {
+    event.preventDefault();
+    const saved = await onUpdatePlan(planId, editingTitle, editingBookId || null);
+
+    if (saved) {
+      setEditingPlanId(null);
+      setEditingTitle("");
+      setEditingBookId("");
+    }
+  }
 
   return (
-    <aside className="fixed inset-y-0 right-0 z-40 w-full max-w-md border-l border-slate-200 bg-white p-5 shadow-panel">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-semibold text-slate-950">{formatShortDate(date)}</h2>
-          <p className="mt-1 text-sm text-slate-500">阅读记录与预计完成项</p>
+    <aside className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[500px] flex-col border-l border-slate-200 bg-slate-50 shadow-panel">
+      <div className="border-b border-slate-200 bg-white px-5 py-4">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="text-xl font-semibold text-slate-950">{formatShortDate(date)}</h2>
+            <p className="mt-1 text-sm text-slate-500">计划、阅读记录和预计完成项</p>
+          </div>
+          <button
+            aria-label="关闭日期详情"
+            className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition hover:bg-slate-50"
+            onClick={onClose}
+            type="button"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
-        <button
-          aria-label="关闭"
-          className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition hover:bg-slate-50"
-          onClick={onClose}
-          type="button"
-        >
-          <X className="h-4 w-4" />
-        </button>
       </div>
 
-      <div className="mt-6 space-y-6">
-        <section>
+      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+        <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-soft">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-950">日常计划</h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {dayPlans.length > 0
+                  ? `${dayPlans.filter((plan) => plan.isDone).length}/${dayPlans.length} 已完成`
+                  : "今天还没有安排"}
+              </p>
+            </div>
+            <button
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+              onClick={() => setIsAddingPlan((value) => !value)}
+              type="button"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              添加
+            </button>
+          </div>
+
+          {isAddingPlan || dayPlans.length === 0 ? (
+            <form
+              className="mt-3 rounded-lg border border-slate-200 bg-slate-50/80 p-3"
+              onSubmit={submitNewPlan}
+            >
+              <label className="block text-xs font-medium text-slate-600">
+                计划内容
+                <input
+                  className="mt-2 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-950 transition focus:border-emerald-400 focus:outline-none"
+                  onChange={(event) => setNewPlanTitle(event.target.value)}
+                  placeholder="例如：背英语单词 100 个"
+                  value={newPlanTitle}
+                />
+              </label>
+              <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_auto]">
+                <label className="block text-xs font-medium text-slate-600">
+                  关联
+                  <select
+                    className="mt-2 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-950 transition focus:border-emerald-400 focus:outline-none"
+                    onChange={(event) => setNewPlanBookId(event.target.value)}
+                    value={newPlanBookId}
+                  >
+                    <option value="">通用计划</option>
+                    {allBooks.map((book) => (
+                      <option key={book.id} value={book.id}>
+                        {book.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  className="self-end rounded-md bg-slate-950 px-3 py-2 text-sm font-semibold text-white transition hover:bg-slate-800"
+                  type="submit"
+                >
+                  保存
+                </button>
+              </div>
+            </form>
+          ) : null}
+
+          <div className="mt-3 space-y-1.5">
+            {dayPlans.length > 0 ? (
+              dayPlans.map((plan) => {
+                const linkedBook = plan.bookId ? allBooksById.get(plan.bookId) ?? null : null;
+                const linkedColor = linkedBook ? getBookColor(linkedBook) : null;
+                const isEditing = editingPlanId === plan.id;
+
+                if (isEditing) {
+                  return (
+                    <form
+                      className="rounded-lg border border-slate-200 bg-white p-3"
+                      key={plan.id}
+                      onSubmit={(event) => submitPlanEdit(event, plan.id)}
+                    >
+                      <input
+                        className="w-full rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-950 focus:border-blue-400 focus:bg-white focus:outline-none"
+                        onChange={(event) => setEditingTitle(event.target.value)}
+                        value={editingTitle}
+                      />
+                      <select
+                        className="mt-2 w-full rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-950 focus:border-blue-400 focus:bg-white focus:outline-none"
+                        onChange={(event) => setEditingBookId(event.target.value)}
+                        value={editingBookId}
+                      >
+                        <option value="">通用计划</option>
+                        {allBooks.map((book) => (
+                          <option key={book.id} value={book.id}>
+                            {book.title}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="mt-2 flex gap-2">
+                        <button
+                          className="inline-flex flex-1 items-center justify-center gap-2 rounded-md bg-slate-950 px-3 py-2 text-sm font-semibold text-white"
+                          type="submit"
+                        >
+                          <Save className="h-4 w-4" />
+                          保存
+                        </button>
+                        <button
+                          className="inline-flex flex-1 items-center justify-center rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700"
+                          onClick={() => setEditingPlanId(null)}
+                          type="button"
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </form>
+                  );
+                }
+
+                return (
+                  <div
+                    className={`group flex items-center gap-3 rounded-lg border px-3 py-2.5 transition ${
+                      plan.isDone
+                        ? "border-emerald-100 bg-emerald-50/70"
+                        : "border-slate-200 bg-white hover:border-slate-300"
+                    }`}
+                    key={plan.id}
+                  >
+                    <button
+                      aria-label={plan.isDone ? "取消完成计划" : "完成计划"}
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border transition ${
+                        plan.isDone
+                          ? "border-emerald-600 bg-emerald-600 text-white"
+                          : "border-slate-300 bg-white text-transparent hover:border-emerald-500"
+                      }`}
+                      onClick={() => void onTogglePlan(plan.id)}
+                      type="button"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                    </button>
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className={`truncate text-sm font-medium ${
+                          plan.isDone ? "text-slate-500 line-through" : "text-slate-950"
+                        }`}
+                      >
+                        {plan.title}
+                      </div>
+                      <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
+                        {linkedBook && linkedColor ? (
+                          <>
+                            <span
+                              className="h-2 w-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: linkedColor.solid }}
+                            />
+                            <span className="truncate">{linkedBook.title}</span>
+                          </>
+                        ) : (
+                          <span>通用计划</span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 gap-0.5">
+                      <button
+                        aria-label="编辑计划"
+                        className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-950"
+                        onClick={() => startEditingPlan(plan)}
+                        type="button"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        aria-label="删除计划"
+                        className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                        onClick={() => void onDeletePlan(plan.id)}
+                        type="button"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            ) : (
+              <p className="rounded-md bg-slate-50 px-3 py-3 text-sm text-slate-500">
+                添加一条小计划，今天的安排就会留在这里。
+              </p>
+            )}
+          </div>
+        </section>
+
+        <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-soft">
           <h3 className="text-sm font-semibold text-slate-950">预计完成</h3>
           <div className="mt-3 space-y-2">
             {completionStats.length > 0 ? (
@@ -1087,7 +1514,7 @@ function DateDrawer({
           </div>
         </section>
 
-        <section>
+        <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-soft">
           <h3 className="text-sm font-semibold text-slate-950">当天记录</h3>
           <div className="mt-3 space-y-2">
             {dayEntries.length > 0 ? (
@@ -1112,7 +1539,7 @@ function DateDrawer({
                       <span className="truncate font-medium text-slate-900">{book.title}</span>
                     </span>
                     <span className="shrink-0 text-sm text-slate-500">
-                      +{Math.max(entry.dailyPages, 0)} 页，到 {entry.page}
+                      {formatEntrySummary(entry)}
                     </span>
                   </button>
                 );
@@ -1136,7 +1563,7 @@ function BookEditModal({
   book: Book;
   entries: ProgressEntry[];
   onClose: () => void;
-  onSave: (bookId: string, title: string, totalPages: number) => boolean;
+  onSave: (bookId: string, title: string, totalPages: number) => Promise<boolean>;
 }) {
   const [titleDraft, setTitleDraft] = useState(book.title);
   const [totalPagesDraft, setTotalPagesDraft] = useState(String(book.totalPages));
@@ -1149,7 +1576,7 @@ function BookEditModal({
     setError("");
   }, [book.id, book.title, book.totalPages]);
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const totalPages = Number(totalPagesDraft);
 
@@ -1168,7 +1595,7 @@ function BookEditModal({
       return;
     }
 
-    const saved = onSave(book.id, titleDraft, totalPages);
+    const saved = await onSave(book.id, titleDraft, totalPages);
     if (!saved) {
       setError("保存失败，请检查输入。");
     }
@@ -1252,13 +1679,13 @@ function ExamSettingsModal({
 }: {
   countdown: ExamCountdown;
   onClose: () => void;
-  onSave: (title: string, targetDate: string) => boolean;
+  onSave: (title: string, targetDate: string) => Promise<boolean>;
 }) {
   const [titleDraft, setTitleDraft] = useState(countdown.title);
   const [targetDateDraft, setTargetDateDraft] = useState(countdown.targetDate);
   const [error, setError] = useState("");
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
     if (!titleDraft.trim()) {
@@ -1271,7 +1698,7 @@ function ExamSettingsModal({
       return;
     }
 
-    const saved = onSave(titleDraft, targetDateDraft);
+    const saved = await onSave(titleDraft, targetDateDraft);
     if (!saved) {
       setError("保存失败，请检查输入。");
     }
@@ -1369,7 +1796,7 @@ function RecentEntries({
               <div>
                 <div className="text-sm font-medium text-slate-900">{formatShortDate(entry.date)}</div>
                 <div className="text-xs text-slate-500">
-                  +{Math.max(entry.dailyPages, 0)} 页，到 {entry.page} 页
+                  {formatEntrySummary(entry)}
                 </div>
               </div>
               <div className="flex gap-1">
