@@ -41,7 +41,7 @@ describe("storage API", () => {
       },
     });
 
-    expect(data?.version).toBe(4);
+    expect(data?.version).toBe(5);
     expect(data?.dailyPlans).toEqual([]);
     expect(data?.recurringPlans).toEqual([]);
     expect(data?.recurringPlanLogs).toEqual([]);
@@ -70,7 +70,7 @@ describe("storage API", () => {
 
     const data = await loadData();
 
-    expect(data.version).toBe(4);
+    expect(data.version).toBe(5);
     expect(fetch).toHaveBeenCalledWith("/api/data", {
       headers: { Accept: "application/json" },
     });
@@ -79,12 +79,12 @@ describe("storage API", () => {
   it("saves data to the Docker API endpoint", async () => {
     mockFetch((_input, init) => {
       expect(init?.method).toBe("PUT");
-      expect(init?.body).toContain('"version":4');
+      expect(init?.body).toContain('"version":5');
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     });
 
     await saveData({
-      version: 4,
+      version: 5,
       books: [],
       entries: [],
       dailyPlans: [],

@@ -5,15 +5,20 @@ import {
   addDailyPlan,
   addRecurringPlan,
   addStudyNote,
+  archiveStudyNote,
   createEmptyData,
   deleteBook,
   deleteDailyPlan,
   deleteProgressEntry,
+  deleteRecurringPlan,
   deleteStudyNote,
   getBookStats,
+  startNewRound,
   toggleDailyPlan,
   toggleRecurringPlanActive,
   toggleRecurringPlanForDate,
+  toggleStudyNoteDone,
+  unarchiveStudyNote,
   updateBook,
   updateDailyPlan,
   updateRecurringPlan,
@@ -111,8 +116,8 @@ export function useAppData() {
   }
 
   const handleAddBook = useCallback(
-    async (title: string, totalPages: number): Promise<boolean> => {
-      const result = addBook(data, title, totalPages);
+    async (title: string, totalPages: number, category?: string | null): Promise<boolean> => {
+      const result = addBook(data, title, totalPages, category ?? null);
       if (!result.ok) {
         showNotice("error", result.message);
         return false;
@@ -130,8 +135,13 @@ export function useAppData() {
   );
 
   const handleUpdateBook = useCallback(
-    async (bookId: string, title: string, totalPages: number): Promise<boolean> => {
-      const result = updateBook(data, bookId, title, totalPages);
+    async (
+      bookId: string,
+      title: string,
+      totalPages: number,
+      category?: string | null,
+    ): Promise<boolean> => {
+      const result = updateBook(data, bookId, title, totalPages, category ?? null);
       if (!result.ok) {
         showNotice("error", result.message);
         return false;
@@ -205,6 +215,19 @@ export function useAppData() {
   const handleDeleteProgress = useCallback(
     async (entryId: string) => {
       await commitData(deleteProgressEntry(data, entryId), "记录已删除。");
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
+  const handleStartNewRound = useCallback(
+    async (bookId: string): Promise<boolean> => {
+      const result = startNewRound(data, bookId);
+      if (!result.ok) {
+        showNotice("error", result.message);
+        return false;
+      }
+      return commitData(result.data, "已开启新一轮复习，进度从 0 开始。");
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [data],
@@ -295,8 +318,13 @@ export function useAppData() {
   );
 
   const handleAddStudyNote = useCallback(
-    async (title: string, body: string, colorIndex?: number): Promise<boolean> => {
-      const result = addStudyNote(data, title, body, colorIndex);
+    async (
+      title: string,
+      body: string,
+      colorIndex?: number,
+      dueDate?: string | null,
+    ): Promise<boolean> => {
+      const result = addStudyNote(data, title, body, colorIndex, dueDate);
       if (!result.ok) {
         showNotice("error", result.message);
         return false;
@@ -308,8 +336,14 @@ export function useAppData() {
   );
 
   const handleUpdateStudyNote = useCallback(
-    async (noteId: string, title: string, body: string, colorIndex: number): Promise<boolean> => {
-      const result = updateStudyNote(data, noteId, title, body, colorIndex);
+    async (
+      noteId: string,
+      title: string,
+      body: string,
+      colorIndex: number,
+      dueDate?: string | null,
+    ): Promise<boolean> => {
+      const result = updateStudyNote(data, noteId, title, body, colorIndex, dueDate);
       if (!result.ok) {
         showNotice("error", result.message);
         return false;
@@ -320,9 +354,50 @@ export function useAppData() {
     [data],
   );
 
+  const handleToggleStudyNoteDone = useCallback(
+    async (noteId: string) => {
+      await commitData(toggleStudyNoteDone(data, noteId));
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
+  const handleArchiveStudyNote = useCallback(
+    async (noteId: string) => {
+      await commitData(archiveStudyNote(data, noteId), "便签已归档。");
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
+  const handleUnarchiveStudyNote = useCallback(
+    async (noteId: string) => {
+      await commitData(unarchiveStudyNote(data, noteId), "便签已恢复到主列表。");
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
   const handleDeleteStudyNote = useCallback(
     async (noteId: string) => {
       await commitData(deleteStudyNote(data, noteId), "复习便签已删除。");
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
+  const handleDeleteRecurringPlan = useCallback(
+    async (planId: string) => {
+      const plan = data.recurringPlans.find((p) => p.id === planId);
+      if (!plan) return;
+      if (
+        !window.confirm(
+          `删除每日习惯「${plan.title}」？\n该习惯历史完成记录也会一起清除，且无法恢复。`,
+        )
+      ) {
+        return;
+      }
+      await commitData(deleteRecurringPlan(data, planId), "每日习惯已删除。");
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [data],
@@ -371,6 +446,7 @@ export function useAppData() {
     handleUpdateExamCountdown,
     handleSaveProgress,
     handleDeleteProgress,
+    handleStartNewRound,
     handleAddDailyPlan,
     handleUpdateDailyPlan,
     handleToggleDailyPlan,
@@ -381,6 +457,10 @@ export function useAppData() {
     handleToggleRecurringPlanForDate,
     handleAddStudyNote,
     handleUpdateStudyNote,
+    handleToggleStudyNoteDone,
+    handleArchiveStudyNote,
+    handleUnarchiveStudyNote,
     handleDeleteStudyNote,
+    handleDeleteRecurringPlan,
   };
 }

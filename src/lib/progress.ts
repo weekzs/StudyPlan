@@ -1,6 +1,7 @@
 import type {
   AppData,
   Book,
+  BookRound,
   BookStats,
   DailyPlan,
   ExamCountdown,
@@ -8,7 +9,9 @@ import type {
   ProgressEntry,
   RecurringPlan,
   RecurringPlanLog,
+  StudyDay,
   StudyNote,
+  StudySummary,
 } from "../types";
 import { addDays, todayString } from "./date";
 
@@ -32,7 +35,7 @@ export const NOTE_COLORS = [
 
 export function createEmptyData(): AppData {
   return {
-    version: 4,
+    version: 5,
     books: [],
     entries: [],
     examCountdown: createDefaultExamCountdown(),
@@ -71,6 +74,22 @@ export function getBookEntries(entries: ProgressEntry[], bookId: string): Progre
   return entries
     .filter((entry) => entry.bookId === bookId)
     .slice()
+    .sort((left, right) => {
+      // 先按轮次升序，同轮按日期升序
+      if (left.round !== right.round) return left.round - right.round;
+      return left.date.localeCompare(right.date);
+    });
+}
+
+/** 取该书指定轮次的全部记录，按日期升序。 */
+export function getBookRoundEntries(
+  entries: ProgressEntry[],
+  bookId: string,
+  round: number,
+): ProgressEntry[] {
+  return entries
+    .filter((entry) => entry.bookId === bookId && entry.round === round)
+    .slice()
     .sort((left, right) => left.date.localeCompare(right.date));
 }
 
@@ -78,8 +97,11 @@ export function getPreviousEntry(
   entries: ProgressEntry[],
   bookId: string,
   date: string,
+  round: number,
 ): ProgressEntry | null {
-  const previous = getBookEntries(entries, bookId).filter((entry) => entry.date < date);
+  const previous = getBookRoundEntries(entries, bookId, round).filter(
+    (entry) => entry.date < date,
+  );
   return previous.at(-1) ?? null;
 }
 
@@ -87,18 +109,188 @@ export function getNextEntry(
   entries: ProgressEntry[],
   bookId: string,
   date: string,
+  round: number,
 ): ProgressEntry | null {
-  return getBookEntries(entries, bookId).find((entry) => entry.date > date) ?? null;
+  return (
+    getBookRoundEntries(entries, bookId, round).find((entry) => entry.date > date) ?? null
+  );
 }
 
 export function getLatestEntry(entries: ProgressEntry[], bookId: string): ProgressEntry | null {
   return getBookEntries(entries, bookId).at(-1) ?? null;
 }
 
-function getFirstCompletionDate(book: Book, entries: ProgressEntry[]): string | null {
+/** 取当前轮次的最后一条记录（用于显示"当前页"）。 */
+export function getLatestEntryForRound(
+  entries: ProgressEntry[],
+  bookId: string,
+  round: number,
+): ProgressEntry | null {
+  return getBookRoundEntries(entries, bookId, round).at(-1) ?? null;
+}
+
+function getFirstCompletionDate(
+  book: Book,
+  entries: ProgressEntry[],
+  round: number,
+): string | null {
   return (
-    getBookEntries(entries, book.id).find((entry) => entry.page >= book.totalPages)?.date ?? null
+    getBookRoundEntries(entries, book.id, round).find(
+      (entry) => entry.page >= book.totalPages,
+    )?.date ?? null
   );
+}
+
+/** 汇总每一轮的开始日、结束日、是否完成、活跃天数。 */
+export function summarizeBookRounds(book: Book, entries: ProgressEntry[]): BookRound[] {
+  const all = getBookEntries(entries, book.id);
+  if (all.length === 0) {
+    return [
+      {
+        round: book.currentRound,
+        startDate: null,
+        endDate: null,
+        isComplete: false,
+        maxPage: 0,
+        activeDays: 0,
+      },
+    ];
+  }
+
+  const byRound = new Map<number, ProgressEntry[]>();
+  for (const entry of all) {
+    const list = byRound.get(entry.round) ?? [];
+    list.push(entry);
+    byRound.set(entry.round, list);
+  }
+
+  // 包含从未记录但已开启的轮次
+  const maxRound = Math.max(book.currentRound, ...byRound.keys());
+  const summaries: BookRound[] = [];
+  for (let round = 1; round <= maxRound; round += 1) {
+    const list = byRound.get(round) ?? [];
+    const sorted = list.slice().sort((a, b) => a.date.localeCompare(b.date));
+    const maxPage = sorted.reduce((acc, e) => Math.max(acc, e.page), 0);
+    const isComplete = maxPage >= book.totalPages;
+    const completionEntry = sorted.find((e) => e.page >= book.totalPages);
+    const activeDays = sorted.filter((e) => e.dailyPages > 0).length;
+    summaries.push({
+      round,
+      startDate: sorted[0]?.date ?? null,
+      endDate: isComplete
+        ? completionEntry?.date ?? sorted.at(-1)?.date ?? null
+        : sorted.at(-1)?.date ?? null,
+      isComplete,
+      maxPage,
+      activeDays,
+    });
+  }
+
+  return summaries;
+}
+
+/** 把所有数据按日期聚合成"每日学习快照"，按日期升序。
+ *  注意：只统计有"学习量"的记录（dailyPages > 0），录入但没看的（首次添加书的初始页码）不算学习日。 */
+export function getStudyDays(data: AppData): StudyDay[] {
+  // 收集所有出现过的日期（有阅读量、计划、或习惯活动的日期）
+  const dateSet = new Set<string>();
+  for (const entry of data.entries) {
+    if (entry.dailyPages > 0) dateSet.add(entry.date);
+  }
+  for (const plan of data.dailyPlans) dateSet.add(plan.date);
+  for (const log of data.recurringPlanLogs) dateSet.add(log.date);
+
+  const dates = Array.from(dateSet).sort();
+
+  return dates.map((date) => {
+    // 当日的"有效阅读记录"：仅 dailyPages > 0 的
+    const entries = data.entries
+      .filter((e) => e.date === date && e.dailyPages > 0)
+      .slice()
+      .sort((a, b) => a.bookId.localeCompare(b.bookId));
+    const totalPages = entries.reduce((acc, e) => acc + Math.max(e.dailyPages, 0), 0);
+    const bookCount = new Set(entries.map((e) => e.bookId)).size;
+
+    const dayPlans = data.dailyPlans.filter((p) => p.date === date);
+    const doneDailyPlans = dayPlans.filter((p) => p.isDone).length;
+
+    const recurringActive = getActiveRecurringPlansForDate(data.recurringPlans, date);
+    const doneRecurring = recurringActive.filter(
+      (plan) => getRecurringPlanLog(data.recurringPlanLogs, plan.id, date)?.isDone,
+    ).length;
+
+    const hasActivity =
+      totalPages > 0 || doneDailyPlans > 0 || doneRecurring > 0 || dayPlans.some((p) => p.isDone);
+
+    return {
+      date,
+      entries,
+      totalPages,
+      bookCount,
+      doneDailyPlans,
+      totalDailyPlans: dayPlans.length,
+      doneRecurring,
+      totalRecurring: recurringActive.length,
+      hasActivity,
+    };
+  });
+}
+
+/** 计算整体学习概览（连续天数、累计天数、累计页数等）。 */
+export function getStudySummary(data: AppData, today = todayString()): StudySummary {
+  const days = getStudyDays(data);
+  const activeDays = days.filter((d) => d.hasActivity);
+
+  const totalDays = activeDays.length;
+  const totalPages = activeDays.reduce((acc, d) => acc + d.totalPages, 0);
+  const avgPagesPerActiveDay = totalDays > 0 ? Math.round(totalPages / totalDays) : 0;
+  const firstDate = activeDays[0]?.date ?? null;
+  const lastDate = activeDays.at(-1)?.date ?? null;
+
+  // 连续学习天数：从今天（或最近活跃日）往前数连续的活跃日
+  const activeDateSet = new Set(activeDays.map((d) => d.date));
+
+  // 当前连续天数：如果今天活跃，从今天起数；否则从昨天起数（避免跨晚 12 点就清零）
+  let currentStreak = 0;
+  let cursor = activeDateSet.has(today) ? today : addDays(today, -1);
+  if (activeDateSet.has(cursor)) {
+    while (activeDateSet.has(cursor)) {
+      currentStreak += 1;
+      cursor = addDays(cursor, -1);
+    }
+  }
+
+  // 最长连续天数
+  let longestStreak = 0;
+  let runningStreak = 0;
+  let prevDate: string | null = null;
+  for (const day of activeDays) {
+    if (prevDate && addDays(prevDate, 1) === day.date) {
+      runningStreak += 1;
+    } else {
+      runningStreak = 1;
+    }
+    if (runningStreak > longestStreak) longestStreak = runningStreak;
+    prevDate = day.date;
+  }
+
+  let totalRoundsCompleted = 0;
+  for (const book of data.books) {
+    totalRoundsCompleted += summarizeBookRounds(book, data.entries).filter(
+      (r) => r.isComplete,
+    ).length;
+  }
+
+  return {
+    totalDays,
+    currentStreak,
+    longestStreak,
+    totalPages,
+    avgPagesPerActiveDay,
+    firstDate,
+    lastDate,
+    totalRoundsCompleted,
+  };
 }
 
 export function getBookStats(
@@ -106,13 +298,16 @@ export function getBookStats(
   entries: ProgressEntry[],
   today = todayString(),
 ): BookStats {
-  const bookEntries = getBookEntries(entries, book.id);
-  const latestEntry = bookEntries.at(-1) ?? null;
-  const todayEntry = bookEntries.find((entry) => entry.date === today) ?? null;
+  const currentRound = Math.max(1, book.currentRound);
+  const roundEntries = getBookRoundEntries(entries, book.id, currentRound);
+  const latestEntry = roundEntries.at(-1) ?? null;
+  const todayEntry = roundEntries.find((entry) => entry.date === today) ?? null;
   const currentPage = Math.min(latestEntry?.page ?? 0, book.totalPages);
   const remainingPages = Math.max(book.totalPages - currentPage, 0);
-  const isComplete = remainingPages === 0;
-  const actualCompletionDate = isComplete ? getFirstCompletionDate(book, entries) ?? today : null;
+  const isComplete = remainingPages === 0 && latestEntry !== null;
+  const actualCompletionDate = isComplete
+    ? getFirstCompletionDate(book, entries, currentRound) ?? today
+    : null;
   const todayPages = todayEntry?.dailyPages ?? 0;
   const projectedDays =
     !isComplete && todayPages > 0 ? Math.ceil(remainingPages / todayPages) : null;
@@ -121,8 +316,14 @@ export function getBookStats(
     : projectedDays !== null
       ? addDays(today, projectedDays)
       : null;
-  const activeDays = bookEntries.filter((entry) => entry.dailyPages > 0).length;
-  const totalPagesRead = bookEntries.reduce((sum, entry) => sum + Math.max(entry.dailyPages, 0), 0);
+  const activeDays = roundEntries.filter((entry) => entry.dailyPages > 0).length;
+  const totalPagesRead = roundEntries.reduce(
+    (sum, entry) => sum + Math.max(entry.dailyPages, 0),
+    0,
+  );
+
+  const rounds = summarizeBookRounds(book, entries);
+  const completedRounds = rounds.filter((r) => r.isComplete).length;
 
   return {
     book,
@@ -137,12 +338,21 @@ export function getBookStats(
     completionDate,
     completionKind: isComplete ? "actual" : completionDate ? "projected" : null,
     averageDailyPages: activeDays > 0 ? Math.round(totalPagesRead / activeDays) : 0,
+    currentRound,
+    completedRounds,
+    rounds,
   };
 }
 
-export function addBook(data: AppData, title: string, totalPages: number): MutationResult {
+export function addBook(
+  data: AppData,
+  title: string,
+  totalPages: number,
+  category: string | null = null,
+): MutationResult {
   const trimmedTitle = title.trim();
   const normalizedTotalPages = normalizePage(totalPages);
+  const trimmedCategory = category && category.trim() ? category.trim() : null;
 
   if (!trimmedTitle) {
     return { ok: false, message: "请输入书名或科目名。" };
@@ -158,6 +368,8 @@ export function addBook(data: AppData, title: string, totalPages: number): Mutat
     title: trimmedTitle,
     totalPages: normalizedTotalPages,
     colorIndex: data.books.length % BOOK_COLORS.length,
+    currentRound: 1,
+    category: trimmedCategory,
     createdAt: now,
     updatedAt: now,
   };
@@ -176,6 +388,7 @@ export function updateBook(
   bookId: string,
   title: string,
   totalPages: number,
+  category: string | null = null,
 ): MutationResult {
   const book = data.books.find((item) => item.id === bookId);
 
@@ -185,7 +398,9 @@ export function updateBook(
 
   const trimmedTitle = title.trim();
   const normalizedTotalPages = normalizePage(totalPages);
-  const currentPage = getLatestEntry(data.entries, bookId)?.page ?? 0;
+  const trimmedCategory = category && category.trim() ? category.trim() : null;
+  const currentRoundLatest = getLatestEntryForRound(data.entries, bookId, book.currentRound);
+  const currentPage = currentRoundLatest?.page ?? 0;
 
   if (!trimmedTitle) {
     return { ok: false, message: "请输入书名或科目名。" };
@@ -209,8 +424,38 @@ export function updateBook(
               ...item,
               title: trimmedTitle,
               totalPages: normalizedTotalPages,
+              category: trimmedCategory,
               updatedAt: new Date().toISOString(),
             }
+          : item,
+      ),
+    },
+  };
+}
+
+/** 开启下一轮复习。当前轮必须已经看完。 */
+export function startNewRound(data: AppData, bookId: string): MutationResult {
+  const book = data.books.find((item) => item.id === bookId);
+  if (!book) {
+    return { ok: false, message: "没有找到这本书。" };
+  }
+
+  const stats = getBookStats(book, data.entries);
+  if (!stats.isComplete) {
+    return {
+      ok: false,
+      message: "当前轮还没看完，先把进度记录到最后一页再开启新一轮。",
+    };
+  }
+
+  const now = new Date().toISOString();
+  return {
+    ok: true,
+    data: {
+      ...data,
+      books: data.books.map((item) =>
+        item.id === bookId
+          ? { ...item, currentRound: item.currentRound + 1, updatedAt: now }
           : item,
       ),
     },
@@ -355,7 +600,12 @@ export function getActiveRecurringPlansForDate(
   date: string,
 ): RecurringPlan[] {
   return plans
-    .filter((plan) => plan.startDate <= date && (plan.isActive || Boolean(plan.endedAt && date <= plan.endedAt)))
+    .filter((plan) => {
+      if (plan.startDate > date) return false;
+      if (plan.isActive) return true;
+      // 已停用：停用当天起不再显示，仅在历史日期（严格早于停用日）显示
+      return Boolean(plan.endedAt && date < plan.endedAt);
+    })
     .slice()
     .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
 }
@@ -501,11 +751,21 @@ export function toggleRecurringPlanForDate(
   };
 }
 
+/** 彻底删除一个每日习惯，连同它的所有完成记录。 */
+export function deleteRecurringPlan(data: AppData, planId: string): AppData {
+  return {
+    ...data,
+    recurringPlans: data.recurringPlans.filter((plan) => plan.id !== planId),
+    recurringPlanLogs: data.recurringPlanLogs.filter((log) => log.recurringPlanId !== planId),
+  };
+}
+
 export function addStudyNote(
   data: AppData,
   title: string,
   body: string,
   colorIndex?: number,
+  dueDate?: string | null,
 ): MutationResult {
   const trimmedTitle = title.trim();
   const trimmedBody = body.trim();
@@ -523,6 +783,8 @@ export function addStudyNote(
       Number.isFinite(colorIndex) && colorIndex !== undefined
         ? Math.max(0, Math.floor(colorIndex))
         : data.notes.length % NOTE_COLORS.length,
+    dueDate: dueDate && dueDate.trim() ? dueDate : null,
+    isDone: false,
     createdAt: now,
     updatedAt: now,
   };
@@ -542,6 +804,7 @@ export function updateStudyNote(
   title: string,
   body: string,
   colorIndex: number,
+  dueDate?: string | null,
 ): MutationResult {
   const trimmedTitle = title.trim();
   const trimmedBody = body.trim();
@@ -565,11 +828,62 @@ export function updateStudyNote(
               title: trimmedTitle || "复习便签",
               body: trimmedBody,
               colorIndex: Math.max(0, Math.floor(colorIndex)),
+              dueDate: dueDate && dueDate.trim() ? dueDate : null,
               updatedAt: new Date().toISOString(),
             }
           : note,
       ),
     },
+  };
+}
+
+export function toggleStudyNoteDone(data: AppData, noteId: string): AppData {
+  return {
+    ...data,
+    notes: data.notes.map((note) =>
+      note.id === noteId
+        ? {
+            ...note,
+            isDone: !note.isDone,
+            updatedAt: new Date().toISOString(),
+          }
+        : note,
+    ),
+  };
+}
+
+/** 归档便签：从主列表隐藏。已完成或不再相关的便签可归档而非删除。 */
+export function archiveStudyNote(data: AppData, noteId: string): AppData {
+  const now = new Date().toISOString();
+  return {
+    ...data,
+    notes: data.notes.map((note) =>
+      note.id === noteId
+        ? {
+            ...note,
+            isArchived: true,
+            archivedAt: now,
+            updatedAt: now,
+          }
+        : note,
+    ),
+  };
+}
+
+/** 从归档恢复便签。 */
+export function unarchiveStudyNote(data: AppData, noteId: string): AppData {
+  return {
+    ...data,
+    notes: data.notes.map((note) =>
+      note.id === noteId
+        ? {
+            ...note,
+            isArchived: false,
+            archivedAt: null,
+            updatedAt: new Date().toISOString(),
+          }
+        : note,
+    ),
   };
 }
 
@@ -593,9 +907,10 @@ export function upsertProgressEntry(
     return { ok: false, message: "没有找到这本书。" };
   }
 
+  const round = Math.max(1, book.currentRound);
   const normalizedPage = normalizePage(page);
-  const previousEntry = getPreviousEntry(data.entries, bookId, date);
-  const nextEntry = getNextEntry(data.entries, bookId, date);
+  const previousEntry = getPreviousEntry(data.entries, bookId, date, round);
+  const nextEntry = getNextEntry(data.entries, bookId, date, round);
   const previousPage = previousEntry?.page ?? 0;
   const hasManualDailyPages =
     manualDailyPages !== null &&
@@ -616,14 +931,14 @@ export function upsertProgressEntry(
   if (normalizedPage < previousPage) {
     return {
       ok: false,
-      message: `当前页不能低于上一次记录的 ${previousPage} 页。`,
+      message: `当前页不能低于本轮上一次记录的 ${previousPage} 页。`,
     };
   }
 
   if (nextEntry && normalizedPage > nextEntry.page) {
     return {
       ok: false,
-      message: `当前页不能高于下一次记录的 ${nextEntry.page} 页。`,
+      message: `当前页不能高于本轮下一次记录的 ${nextEntry.page} 页。`,
     };
   }
 
@@ -642,13 +957,16 @@ export function upsertProgressEntry(
   }
 
   const now = new Date().toISOString();
-  const existingEntry = data.entries.find((entry) => entry.bookId === bookId && entry.date === date);
+  const existingEntry = data.entries.find(
+    (entry) => entry.bookId === bookId && entry.date === date && entry.round === round,
+  );
   const dailyPages =
     normalizedManualDailyPages !== null ? normalizedManualDailyPages : normalizedPage - previousPage;
   const nextEntryValue: ProgressEntry = {
     id: existingEntry?.id ?? createId("entry"),
     bookId,
     date,
+    round,
     page: normalizedPage,
     dailyPages,
     dailyPagesMode: normalizedManualDailyPages !== null ? "manual" : "auto",
@@ -662,10 +980,14 @@ export function upsertProgressEntry(
   };
 
   const entriesWithoutCurrent = data.entries.filter(
-    (entry) => !(entry.bookId === bookId && entry.date === date),
+    (entry) => !(entry.bookId === bookId && entry.date === date && entry.round === round),
   );
 
-  const nextEntries = recomputeBookDailyPages([...entriesWithoutCurrent, nextEntryValue], bookId);
+  const nextEntries = recomputeBookDailyPages(
+    [...entriesWithoutCurrent, nextEntryValue],
+    bookId,
+    round,
+  );
 
   return {
     ok: true,
@@ -690,12 +1012,17 @@ export function deleteProgressEntry(data: AppData, entryId: string): AppData {
     entries: recomputeBookDailyPages(
       data.entries.filter((item) => item.id !== entryId),
       entry.bookId,
+      entry.round,
     ),
   };
 }
 
-function recomputeBookDailyPages(entries: ProgressEntry[], bookId: string): ProgressEntry[] {
-  const targetEntries = getBookEntries(entries, bookId);
+function recomputeBookDailyPages(
+  entries: ProgressEntry[],
+  bookId: string,
+  round: number,
+): ProgressEntry[] {
+  const targetEntries = getBookRoundEntries(entries, bookId, round);
   let previousPage = 0;
 
   const recomputed = targetEntries.map((entry) => {
@@ -719,5 +1046,9 @@ function recomputeBookDailyPages(entries: ProgressEntry[], bookId: string): Prog
 
   return entries
     .map((entry) => recomputedById.get(entry.id) ?? entry)
-    .sort((left, right) => left.date.localeCompare(right.date));
+    .sort((left, right) => {
+      if (left.bookId !== right.bookId) return left.bookId.localeCompare(right.bookId);
+      if (left.round !== right.round) return left.round - right.round;
+      return left.date.localeCompare(right.date);
+    });
 }

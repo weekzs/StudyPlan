@@ -1,10 +1,11 @@
-import { ArrowLeft, Edit3, Save, Sparkles, Trash2 } from "lucide-react";
+import { ArrowLeft, Edit3, RotateCcw, Save, Sparkles, Trash2 } from "lucide-react";
 import { memo, useEffect, useState, type FormEvent } from "react";
 import type { AppData, Book, BookStats, ProgressEntry } from "../types";
 import { formatShortDate } from "../lib/date";
-import { getBookColor, getBookEntries } from "../lib/progress";
+import { getBookColor, getBookRoundEntries } from "../lib/progress";
 import { StatCard } from "./StatCard";
 import { CalendarPanel } from "./CalendarPanel";
+import { RoundsHistory } from "./RoundsHistory";
 
 function formatEntrySummary(entry: ProgressEntry): string {
   const prefix = entry.dailyPagesMode === "manual" ? "手动 " : "";
@@ -13,21 +14,28 @@ function formatEntrySummary(entry: ProgressEntry): string {
 
 function RecentEntries({
   entries,
+  currentRound,
   onEdit,
   onDelete,
 }: {
   entries: ProgressEntry[];
+  currentRound: number;
   onEdit: (entry: ProgressEntry) => void;
   onDelete: (entryId: string) => void;
 }) {
   return (
-    <section className="rounded-lg border border-slate-200 bg-white p-5 shadow-soft">
-      <h2 className="font-semibold text-slate-950">最近记录</h2>
+    <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-soft">
+      <div className="flex items-center justify-between">
+        <h2 className="font-semibold text-slate-950">最近记录</h2>
+        <span className="text-xs text-slate-500">
+          只显示当前 <span className="font-bold text-violet-700">第 {currentRound} 轮</span>
+        </span>
+      </div>
       <div className="mt-4 space-y-2">
         {entries.length > 0 ? (
           entries.slice(0, 8).map((entry) => (
             <div
-              className="flex items-center justify-between gap-3 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2"
+              className="flex items-center justify-between gap-3 rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-2 transition hover:bg-slate-50"
               key={entry.id}
             >
               <div>
@@ -58,7 +66,7 @@ function RecentEntries({
           ))
         ) : (
           <p className="rounded-lg bg-slate-50 px-3 py-3 text-sm text-slate-500">
-            还没有记录，在上方输入今天读到的页码。
+            还没有本轮记录，在上方输入今天读到的页码。
           </p>
         )}
       </div>
@@ -86,6 +94,7 @@ type Props = {
   onUpdateBook: (bookId: string, title: string, totalPages: number) => Promise<boolean>;
   onDeleteBook: (bookId: string) => void;
   onDeleteProgress: (entryId: string) => void;
+  onStartNewRound: (bookId: string) => Promise<boolean>;
 };
 
 export const BookDetailView = memo(function BookDetailView({
@@ -102,9 +111,12 @@ export const BookDetailView = memo(function BookDetailView({
   onSaveProgress,
   onDeleteBook,
   onDeleteProgress,
+  onStartNewRound,
 }: Props) {
   const color = getBookColor(book);
-  const entries = getBookEntries(data.entries, book.id).slice().reverse();
+  const currentRoundEntries = getBookRoundEntries(data.entries, book.id, stats.currentRound)
+    .slice()
+    .reverse();
   const [draftDate, setDraftDate] = useState(today);
   const [draftPage, setDraftPage] = useState(String(stats.latestEntry?.page ?? 0));
   const [draftManualDailyPages, setDraftManualDailyPages] = useState("");
@@ -113,7 +125,7 @@ export const BookDetailView = memo(function BookDetailView({
     setDraftDate(today);
     setDraftPage(String(stats.latestEntry?.page ?? 0));
     setDraftManualDailyPages("");
-  }, [book.id, book.title, book.totalPages, stats.latestEntry?.page, today]);
+  }, [book.id, book.title, book.totalPages, stats.currentRound, stats.latestEntry?.page, today]);
 
   async function submitProgress(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -132,6 +144,13 @@ export const BookDetailView = memo(function BookDetailView({
     setDraftManualDailyPages(entry.dailyPagesMode === "manual" ? String(entry.dailyPages) : "");
   }
 
+  async function handleStartNewRound() {
+    if (!window.confirm(`「${book.title}」开启第 ${book.currentRound + 1} 轮复习？\n本轮记录会保留，下一轮从 0 开始。`)) {
+      return;
+    }
+    await onStartNewRound(book.id);
+  }
+
   return (
     <div className="space-y-6">
       <button
@@ -143,26 +162,49 @@ export const BookDetailView = memo(function BookDetailView({
         返回书架
       </button>
 
-      <section className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-panel">
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-panel">
         <div
-          className="border-b border-slate-200 px-5 py-5"
-          style={{ background: `linear-gradient(90deg, ${color.soft}, #ffffff)` }}
+          className="border-b border-slate-200 px-6 py-6"
+          style={{ background: `linear-gradient(115deg, ${color.soft} 0%, #ffffff 70%)` }}
         >
           <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-            <div>
+            <div className="min-w-0 flex-1">
               <div
                 className="flex items-center gap-2 text-sm font-medium"
                 style={{ color: color.text }}
               >
                 <Sparkles className="h-4 w-4" />
                 {color.name}项目
+                {stats.currentRound > 1 || stats.completedRounds > 0 ? (
+                  <span className="ml-2 inline-flex items-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-2 py-0.5 text-xs font-semibold text-violet-700">
+                    第 {stats.currentRound} 轮 · 已完成 {stats.completedRounds}
+                  </span>
+                ) : null}
               </div>
-              <h1 className="mt-2 text-3xl font-semibold text-slate-950">{book.title}</h1>
+              <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-950">
+                {book.title}
+              </h1>
               <p className="mt-2 text-sm text-slate-600">
-                当前 {stats.currentPage} / {book.totalPages} 页，完成 {stats.progressPercent}%
+                当前{" "}
+                <span className="font-bold tabular-nums text-slate-900">{stats.currentPage}</span>{" "}
+                /{" "}
+                <span className="tabular-nums">{book.totalPages}</span> 页，完成{" "}
+                <span className="font-bold tabular-nums" style={{ color: color.text }}>
+                  {stats.progressPercent}%
+                </span>
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
+              {stats.isComplete ? (
+                <button
+                  className="inline-flex items-center gap-2 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-sm font-semibold text-violet-700 shadow-sm transition hover:bg-violet-100"
+                  onClick={handleStartNewRound}
+                  type="button"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  开启第 {book.currentRound + 1} 轮
+                </button>
+              ) : null}
               <button
                 className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition hover:border-slate-300"
                 onClick={() => onEditBook(book.id)}
@@ -182,7 +224,7 @@ export const BookDetailView = memo(function BookDetailView({
             </div>
           </div>
 
-          <div className="mt-4 h-3 overflow-hidden rounded-full bg-white/80">
+          <div className="mt-5 h-3 overflow-hidden rounded-full bg-white/80">
             <div
               className="progress-shimmer h-full rounded-full transition-all duration-700 ease-out"
               style={{ width: `${stats.progressPercent}%`, backgroundColor: color.solid }}
@@ -191,7 +233,7 @@ export const BookDetailView = memo(function BookDetailView({
         </div>
 
         <div className="grid gap-3 p-5 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard label="剩余页数" value={`${stats.remainingPages}`} hint="离完成还差" />
+          <StatCard label="剩余页数" value={`${stats.remainingPages}`} hint="离本轮完成还差" />
           <StatCard
             label="今日新增"
             value={`${Math.max(stats.todayPages, 0)}`}
@@ -200,7 +242,7 @@ export const BookDetailView = memo(function BookDetailView({
           <StatCard
             label="预计还需"
             value={stats.projectedDays !== null ? `${stats.projectedDays} 天` : "待记录"}
-            hint={stats.isComplete ? "已完成" : "今天需要有效速度"}
+            hint={stats.isComplete ? "本轮已完成" : "今天需要有效速度"}
           />
           <StatCard
             label="完成日期"
@@ -210,19 +252,23 @@ export const BookDetailView = memo(function BookDetailView({
         </div>
       </section>
 
-      <div className="grid gap-5 lg:grid-cols-[360px_minmax(0,1fr)]">
+      <div className="grid gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
         <section className="space-y-5">
           <form
-            className="rounded-lg border border-slate-200 bg-white p-5 shadow-soft"
+            className="rounded-xl border border-slate-200 bg-white p-5 shadow-soft"
             onSubmit={submitProgress}
           >
-            <div className="flex items-center gap-2">
-              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
-                <Save className="h-4 w-4" />
-              </span>
-              <div>
-                <h2 className="font-semibold text-slate-950">记录进度</h2>
-                <p className="text-sm text-slate-500">输入当天最后读到的页码</p>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
+                  <Save className="h-4 w-4" />
+                </span>
+                <div>
+                  <h2 className="font-semibold text-slate-950">记录进度</h2>
+                  <p className="text-xs text-slate-500">
+                    输入当天最后读到的页码（第 {stats.currentRound} 轮）
+                  </p>
+                </div>
               </div>
             </div>
 
@@ -263,7 +309,7 @@ export const BookDetailView = memo(function BookDetailView({
                 </span>
               </label>
               <button
-                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white transition hover:-translate-y-0.5 hover:bg-slate-800"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-slate-950 to-slate-800 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow"
                 type="submit"
               >
                 <Save className="h-4 w-4" />
@@ -272,7 +318,14 @@ export const BookDetailView = memo(function BookDetailView({
             </div>
           </form>
 
-          <RecentEntries entries={entries} onEdit={useEntryForEdit} onDelete={onDeleteProgress} />
+          <RecentEntries
+            entries={currentRoundEntries}
+            currentRound={stats.currentRound}
+            onEdit={useEntryForEdit}
+            onDelete={onDeleteProgress}
+          />
+
+          <RoundsHistory rounds={stats.rounds} color={color} totalPages={book.totalPages} />
         </section>
 
         <CalendarPanel

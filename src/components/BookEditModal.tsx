@@ -1,26 +1,53 @@
 import { Save, X } from "lucide-react";
-import { memo, useEffect, useState, type FormEvent } from "react";
+import { memo, useEffect, useId, useState, type FormEvent } from "react";
 import type { Book, ProgressEntry } from "../types";
 import { getBookStats } from "../lib/progress";
 
 type Props = {
   book: Book;
+  isClosing?: boolean;
   entries: ProgressEntry[];
+  /** 已有分类列表，用作 datalist 自动补全。 */
+  existingCategories?: string[];
   onClose: () => void;
-  onSave: (bookId: string, title: string, totalPages: number) => Promise<boolean>;
+  onSave: (
+    bookId: string,
+    title: string,
+    totalPages: number,
+    category?: string | null,
+  ) => Promise<boolean>;
 };
 
-export const BookEditModal = memo(function BookEditModal({ book, entries, onClose, onSave }: Props) {
+export const BookEditModal = memo(function BookEditModal({
+  book,
+  isClosing = false,
+  entries,
+  existingCategories = [],
+  onClose,
+  onSave,
+}: Props) {
   const [titleDraft, setTitleDraft] = useState(book.title);
   const [totalPagesDraft, setTotalPagesDraft] = useState(String(book.totalPages));
+  const [categoryDraft, setCategoryDraft] = useState(book.category ?? "");
   const [error, setError] = useState("");
   const currentPage = getBookStats(book, entries).currentPage;
+  const datalistId = useId();
 
   useEffect(() => {
     setTitleDraft(book.title);
     setTotalPagesDraft(String(book.totalPages));
+    setCategoryDraft(book.category ?? "");
     setError("");
-  }, [book.id, book.title, book.totalPages]);
+  }, [book.id, book.title, book.totalPages, book.category]);
+
+  // ESC 关闭
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [onClose]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -39,14 +66,22 @@ export const BookEditModal = memo(function BookEditModal({ book, entries, onClos
       return;
     }
 
-    const saved = await onSave(book.id, titleDraft, totalPages);
+    const saved = await onSave(book.id, titleDraft, totalPages, categoryDraft || null);
     if (!saved) setError("保存失败，请检查输入。");
   }
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/40 px-4 py-6 backdrop-blur-sm">
+    <div
+      className={`fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/40 px-4 py-6 backdrop-blur-sm ${
+        isClosing ? "animate-overlay-out" : "animate-overlay"
+      }`}
+      onClick={onClose}
+    >
       <form
-        className="animate-modal w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-panel"
+        className={`w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-panel ${
+          isClosing ? "animate-modal-out" : "animate-modal"
+        }`}
+        onClick={(e) => e.stopPropagation()}
         onSubmit={submit}
       >
         <div className="flex items-start justify-between gap-4">
@@ -74,6 +109,26 @@ export const BookEditModal = memo(function BookEditModal({ book, entries, onClos
               onChange={(e) => setTitleDraft(e.target.value)}
               value={titleDraft}
             />
+          </label>
+          <label className="block text-sm font-medium text-slate-700">
+            分类（可选）
+            <input
+              className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-950 transition focus:border-blue-400 focus:bg-white"
+              list={datalistId}
+              onChange={(e) => setCategoryDraft(e.target.value)}
+              placeholder="如：数学、英语；留空 = 未分类"
+              value={categoryDraft}
+            />
+            {existingCategories.length > 0 ? (
+              <datalist id={datalistId}>
+                {existingCategories.map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+            ) : null}
+            <span className="mt-1 block text-xs text-slate-500">
+              同分类的书会在书架页分组显示。
+            </span>
           </label>
           <label className="block text-sm font-medium text-slate-700">
             总页数

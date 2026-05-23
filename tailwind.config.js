@@ -6,12 +6,21 @@ export default {
       fontFamily: {
         sans: [
           "Inter",
-          "ui-sans-serif",
-          "system-ui",
           "-apple-system",
           "BlinkMacSystemFont",
           "Segoe UI",
+          // 中文优先：苹方 → 微软雅黑 → 思源黑体
+          "PingFang SC",
+          "Microsoft YaHei",
+          "Noto Sans SC",
+          "Source Han Sans CN",
+          "Hiragino Sans GB",
+          "WenQuanYi Micro Hei",
+          "Helvetica Neue",
+          "Arial",
           "sans-serif",
+          "Apple Color Emoji",
+          "Segoe UI Emoji",
         ],
       },
       boxShadow: {

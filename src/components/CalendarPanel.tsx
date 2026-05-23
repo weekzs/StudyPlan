@@ -78,7 +78,10 @@ export const CalendarPanel = memo(function CalendarPanel({
       <div className="grid grid-cols-7 gap-1">
         {days.map((day) => {
           const dayRecords = entries.filter(
-            (entry) => entry.date === day.date && bookIds.has(entry.bookId),
+            (entry) =>
+              entry.date === day.date &&
+              bookIds.has(entry.bookId) &&
+              entry.dailyPages > 0,
           );
           const completionStats = stats.filter((item) => item.completionDate === day.date);
           const visibleCompletions = completionStats.slice(0, 2);

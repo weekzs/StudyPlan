@@ -1,11 +1,20 @@
 import { BookOpen, CalendarDays, Save } from "lucide-react";
-import { formatShortDate } from "./lib/date";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { daysUntil, formatShortDate } from "./lib/date";
 import { useAppData } from "./hooks/useAppData";
-import { DashboardView } from "./components/DashboardView";
+import { useDeferredUnmount } from "./hooks/useDeferredUnmount";
+import { HomeView } from "./components/HomeView";
+import { ShelfView } from "./components/ShelfView";
+import { TimelineView } from "./components/TimelineView";
+import { CalendarView } from "./components/CalendarView";
+import { NotesView } from "./components/NotesView";
+import { HabitsView } from "./components/HabitsView";
 import { BookDetailView } from "./components/BookDetailView";
 import { DateDrawer } from "./components/DateDrawer";
 import { BookEditModal } from "./components/BookEditModal";
 import { ExamSettingsModal } from "./components/ExamSettingsModal";
+import { BackToTop } from "./components/BackToTop";
+import { SectionNav, type ViewId } from "./components/SectionNav";
 
 function StorageState({ error, onRetry }: { error: string | null; onRetry: () => void }) {
   return (
@@ -38,6 +47,9 @@ function StorageState({ error, onRetry }: { error: string | null; onRetry: () =>
   );
 }
 
+const VIEW_STORAGE_KEY = "studyplan.view";
+const VALID_VIEWS: ViewId[] = ["home", "shelf", "timeline", "calendar", "notes", "habits"];
+
 export default function App() {
   const {
     today,
@@ -66,6 +78,7 @@ export default function App() {
     handleUpdateExamCountdown,
     handleSaveProgress,
     handleDeleteProgress,
+    handleStartNewRound,
     handleAddDailyPlan,
     handleUpdateDailyPlan,
     handleToggleDailyPlan,
@@ -74,34 +87,122 @@ export default function App() {
     handleUpdateRecurringPlan,
     handleToggleRecurringPlanActive,
     handleToggleRecurringPlanForDate,
+    handleDeleteRecurringPlan,
     handleAddStudyNote,
     handleUpdateStudyNote,
+    handleToggleStudyNoteDone,
+    handleArchiveStudyNote,
+    handleUnarchiveStudyNote,
     handleDeleteStudyNote,
   } = useAppData();
 
+  const reminderCount = useMemo(() => {
+    return data.notes.filter(
+      (n) =>
+        !n.isDone && !n.isArchived && n.dueDate && daysUntil(today, n.dueDate) <= 3,
+    ).length;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.notes, today]);
+
+  const habitCount = useMemo(
+    () => data.recurringPlans.filter((p) => p.isActive).length,
+    [data.recurringPlans],
+  );
+
+  // 已存在的分类列表（去重 + 排序），传给添加 / 编辑面板做自动补全
+  const existingCategories = useMemo(() => {
+    const set = new Set<string>();
+    for (const b of data.books) {
+      if (b.category && b.category.trim()) set.add(b.category.trim());
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "zh"));
+  }, [data.books]);
+
+  // 主视图：home / shelf / calendar / notes / habits。持久化到 localStorage。
+  const [view, setView] = useState<ViewId>(() => {
+    if (typeof window === "undefined") return "home";
+    const v = window.localStorage.getItem(VIEW_STORAGE_KEY);
+    if (v && VALID_VIEWS.includes(v as ViewId)) return v as ViewId;
+    return "home";
+  });
+
+  useEffect(() => {
+    window.localStorage.setItem(VIEW_STORAGE_KEY, view);
+  }, [view]);
+
+  // 页面切换动画：用 key 触发 fade-in
+  const [transitionKey, setTransitionKey] = useState(0);
+  const previousView = useRef(view);
+  useEffect(() => {
+    if (previousView.current !== view) {
+      previousView.current = view;
+      setTransitionKey((k) => k + 1);
+    }
+  }, [view]);
+
+  function changeView(next: ViewId) {
+    if (next === view) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    setView(next);
+    setTimeout(() => window.scrollTo({ top: 0, behavior: "smooth" }), 0);
+  }
+
+  // 抽屉/弹窗延迟卸载
+  const drawer = useDeferredUnmount(selectedDate, 220);
+  const editingBookDeferred = useDeferredUnmount(editingBook, 220);
+  const examSettingsDeferred = useDeferredUnmount(
+    isExamSettingsOpen ? "open" : null,
+    220,
+  );
+
+  const showTabs = isDataLoaded && !selectedBook;
+
   return (
     <div className="min-h-screen">
-      <header className="sticky top-0 z-20 border-b border-slate-200/60 bg-white/80 backdrop-blur-lg">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
+      <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/95 shadow-sm backdrop-blur-lg">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <button
-            className="flex items-center gap-3 text-left transition-opacity hover:opacity-80"
-            onClick={() => openBookDetail("")}
+            className="flex items-center gap-2.5 text-left transition hover:opacity-80"
+            onClick={() => {
+              openBookDetail("");
+              setView("home");
+            }}
             type="button"
+            title="返回首页"
           >
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-700 text-white shadow-glow">
-              <BookOpen className="h-5 w-5" />
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-700 text-white shadow-glow">
+              <BookOpen className="h-4 w-4" />
             </span>
-            <span>
-              <span className="block text-lg font-bold tracking-tight text-slate-950">读书进度计划</span>
-              <span className="block text-xs text-slate-500">按今天真实速度预测完成时间</span>
+            <span className="text-base font-bold tracking-tight text-slate-950 sm:text-lg">
+              读书进度计划
             </span>
           </button>
 
-          <div className="hidden items-center gap-2 rounded-xl border border-slate-200/80 bg-white/60 px-3.5 py-2 text-sm text-slate-600 shadow-sm sm:flex">
+          <button
+            className="hidden items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 transition hover:border-blue-300 hover:bg-blue-50/60 hover:text-blue-700 sm:flex"
+            onClick={() => setSelectedDate(today)}
+            type="button"
+            title="查看今天的计划与记录"
+          >
             <CalendarDays className="h-4 w-4 text-blue-600" />
-            今天是 {formatShortDate(today)}
-          </div>
+            <span className="font-semibold">今天</span>
+            <span className="text-slate-500">{formatShortDate(today)}</span>
+          </button>
         </div>
+
+        {showTabs ? (
+          <div className="mx-auto max-w-7xl border-t border-slate-100 px-4 sm:px-6">
+            <SectionNav
+              active={view}
+              onChange={changeView}
+              reminderCount={reminderCount}
+              bookCount={data.books.length}
+              habitCount={habitCount}
+            />
+          </div>
+        ) : null}
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6">
@@ -123,46 +224,92 @@ export default function App() {
             onUpdateBook={handleUpdateBook}
             onDeleteBook={handleDeleteBook}
             onDeleteProgress={handleDeleteProgress}
+            onStartNewRound={handleStartNewRound}
           />
         ) : (
-          <DashboardView
-            data={data}
-            stats={bookStats}
-            today={today}
-            visibleMonth={visibleMonth}
-            selectedDate={selectedDate}
-            examCountdown={data.examCountdown}
-            onAddBook={handleAddBook}
-            onSelectBook={openBookDetail}
-            onEditBook={openBookEditor}
-            onOpenExamSettings={() => {
-              setSelectedDate(null);
-              setIsExamSettingsOpen(true);
-            }}
-            onMonthChange={setVisibleMonth}
-            onDateSelect={setSelectedDate}
-            onAddRecurringPlan={handleAddRecurringPlan}
-            onUpdateRecurringPlan={handleUpdateRecurringPlan}
-            onToggleRecurringPlanActive={handleToggleRecurringPlanActive}
-            onAddNote={handleAddStudyNote}
-            onUpdateNote={handleUpdateStudyNote}
-            onDeleteNote={handleDeleteStudyNote}
-          />
+          <div key={transitionKey} className="page-fade-in">
+            {view === "home" ? (
+              <HomeView
+                data={data}
+                examCountdown={data.examCountdown}
+                today={today}
+                onSelectBook={openBookDetail}
+                onOpenExamSettings={() => {
+                  setSelectedDate(null);
+                  setIsExamSettingsOpen(true);
+                }}
+                onOpenToday={() => setSelectedDate(today)}
+                onGoShelf={() => changeView("shelf")}
+                onGoTimeline={() => changeView("timeline")}
+                onGoCalendar={() => changeView("calendar")}
+                onGoNotes={() => changeView("notes")}
+                onGoHabits={() => changeView("habits")}
+              />
+            ) : view === "shelf" ? (
+              <ShelfView
+                data={data}
+                stats={bookStats}
+                onAddBook={handleAddBook}
+                onSelectBook={openBookDetail}
+                onEditBook={openBookEditor}
+                onGoTimeline={() => changeView("timeline")}
+                onGoCalendar={() => changeView("calendar")}
+              />
+            ) : view === "timeline" ? (
+              <TimelineView
+                stats={bookStats}
+                today={today}
+                examCountdown={data.examCountdown}
+                onSelectBook={openBookDetail}
+                onGoShelf={() => changeView("shelf")}
+              />
+            ) : view === "calendar" ? (
+              <CalendarView
+                data={data}
+                stats={bookStats}
+                today={today}
+                visibleMonth={visibleMonth}
+                selectedDate={selectedDate}
+                onMonthChange={setVisibleMonth}
+                onDateSelect={setSelectedDate}
+                onSelectBook={openBookDetail}
+              />
+            ) : view === "notes" ? (
+              <NotesView
+                data={data}
+                onAddNote={handleAddStudyNote}
+                onUpdateNote={handleUpdateStudyNote}
+                onToggleNoteDone={handleToggleStudyNoteDone}
+                onArchiveNote={handleArchiveStudyNote}
+                onUnarchiveNote={handleUnarchiveStudyNote}
+                onDeleteNote={handleDeleteStudyNote}
+              />
+            ) : (
+              <HabitsView
+                data={data}
+                onAddRecurringPlan={handleAddRecurringPlan}
+                onUpdateRecurringPlan={handleUpdateRecurringPlan}
+                onToggleRecurringPlanActive={handleToggleRecurringPlanActive}
+                onDeleteRecurringPlan={handleDeleteRecurringPlan}
+              />
+            )}
+          </div>
         )}
       </main>
 
       {isSaving ? (
-        <div className="animate-saving fixed right-4 top-20 z-50 rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 text-sm text-slate-600 shadow-soft backdrop-blur">
+        <div className="animate-saving fixed right-4 top-24 z-50 rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 text-sm text-slate-600 shadow-soft backdrop-blur">
           <span className="inline-flex items-center gap-2">
             <span className="h-2 w-2 rounded-full bg-emerald-500" />
-            正在保存到 Docker 数据卷...
+            正在保存...
           </span>
         </div>
       ) : null}
 
-      {isDataLoaded && selectedDate ? (
+      {isDataLoaded && drawer.shouldRender ? (
         <DateDrawer
-          date={selectedDate}
+          date={drawer.shouldRender}
+          isClosing={drawer.isClosing}
           books={selectedBook ? [selectedBook] : data.books}
           allBooks={data.books}
           entries={data.entries}
@@ -183,18 +330,21 @@ export default function App() {
         />
       ) : null}
 
-      {isDataLoaded && editingBook ? (
+      {isDataLoaded && editingBookDeferred.shouldRender ? (
         <BookEditModal
-          book={editingBook}
+          book={editingBookDeferred.shouldRender}
+          isClosing={editingBookDeferred.isClosing}
           entries={data.entries}
+          existingCategories={existingCategories}
           onClose={closeBookEditor}
           onSave={handleUpdateBook}
         />
       ) : null}
 
-      {isDataLoaded && isExamSettingsOpen ? (
+      {isDataLoaded && examSettingsDeferred.shouldRender ? (
         <ExamSettingsModal
           countdown={data.examCountdown}
+          isClosing={examSettingsDeferred.isClosing}
           onClose={() => setIsExamSettingsOpen(false)}
           onSave={handleUpdateExamCountdown}
         />
@@ -211,6 +361,8 @@ export default function App() {
           {notice.message}
         </div>
       ) : null}
+
+      <BackToTop />
     </div>
   );
 }

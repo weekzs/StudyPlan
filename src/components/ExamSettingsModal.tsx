@@ -1,21 +1,32 @@
 import { Save, X } from "lucide-react";
-import { memo, useState, type FormEvent } from "react";
+import { memo, useEffect, useState, type FormEvent } from "react";
 import type { ExamCountdown } from "../types";
 
 type Props = {
   countdown: ExamCountdown;
+  isClosing?: boolean;
   onClose: () => void;
   onSave: (title: string, targetDate: string) => Promise<boolean>;
 };
 
 export const ExamSettingsModal = memo(function ExamSettingsModal({
   countdown,
+  isClosing = false,
   onClose,
   onSave,
 }: Props) {
   const [titleDraft, setTitleDraft] = useState(countdown.title);
   const [targetDateDraft, setTargetDateDraft] = useState(countdown.targetDate);
   const [error, setError] = useState("");
+
+  // ESC 关闭
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [onClose]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -32,9 +43,17 @@ export const ExamSettingsModal = memo(function ExamSettingsModal({
   }
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/40 px-4 py-6 backdrop-blur-sm">
+    <div
+      className={`fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/40 px-4 py-6 backdrop-blur-sm ${
+        isClosing ? "animate-overlay-out" : "animate-overlay"
+      }`}
+      onClick={onClose}
+    >
       <form
-        className="animate-modal w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-panel"
+        className={`w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-panel ${
+          isClosing ? "animate-modal-out" : "animate-modal"
+        }`}
+        onClick={(e) => e.stopPropagation()}
         onSubmit={submit}
       >
         <div className="flex items-start justify-between gap-4">

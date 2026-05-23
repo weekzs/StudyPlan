@@ -1,23 +1,65 @@
-import { Edit3, Repeat2 } from "lucide-react";
-import { memo, useState, type FormEvent } from "react";
-import type { Book, RecurringPlan } from "../types";
+import { Edit3, Repeat2, Trash2 } from "lucide-react";
+import { memo, useMemo, useState, type FormEvent } from "react";
+import type { Book, RecurringPlan, RecurringPlanLog } from "../types";
+import { daysUntil, todayString } from "../lib/date";
 import { getBookColor } from "../lib/progress";
 
 type Props = {
   books: Book[];
   plans: RecurringPlan[];
+  logs: RecurringPlanLog[];
   onAddPlan: (title: string, bookId: string | null) => Promise<boolean>;
   onToggleActive: (planId: string) => void;
   onUpdatePlan: (planId: string, title: string, bookId: string | null) => Promise<boolean>;
+  onDeletePlan: (planId: string) => void;
 };
 
 export const RecurringPlanPanel = memo(function RecurringPlanPanel({
   books,
   plans,
+  logs,
   onAddPlan,
   onToggleActive,
   onUpdatePlan,
+  onDeletePlan,
 }: Props) {
+  const today = todayString();
+  // 每个习惯的统计：完成天数、当前连续天数、坚持天数
+  const planStats = useMemo(() => {
+    const m = new Map<string, { doneDays: number; streak: number; daysSinceStart: number }>();
+    for (const plan of plans) {
+      const planLogs = logs
+        .filter((l) => l.recurringPlanId === plan.id && l.isDone)
+        .map((l) => l.date);
+      const doneSet = new Set(planLogs);
+      const doneDays = doneSet.size;
+
+      // 当前连续：从今天往前数
+      let streak = 0;
+      let cursor = doneSet.has(today) ? today : "";
+      if (!cursor) {
+        // 如果今天没完成，从昨天开始数
+        const yesterday = (() => {
+          const t = today.split("-").map(Number);
+          const d = new Date(t[0], t[1] - 1, t[2]);
+          d.setDate(d.getDate() - 1);
+          return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        })();
+        if (doneSet.has(yesterday)) cursor = yesterday;
+      }
+      while (cursor && doneSet.has(cursor)) {
+        streak += 1;
+        const t = cursor.split("-").map(Number);
+        const d = new Date(t[0], t[1] - 1, t[2]);
+        d.setDate(d.getDate() - 1);
+        cursor = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      }
+
+      const daysSinceStart = Math.max(daysUntil(plan.startDate, today) + 1, 1);
+      m.set(plan.id, { doneDays, streak, daysSinceStart });
+    }
+    return m;
+  }, [plans, logs, today]);
   const [title, setTitle] = useState("");
   const [bookId, setBookId] = useState("");
   const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
@@ -158,6 +200,8 @@ export const RecurringPlanPanel = memo(function RecurringPlanPanel({
               );
             }
 
+            const stat = planStats.get(plan.id);
+
             return (
               <div
                 className={`flex items-center gap-3 rounded-lg border px-3 py-2.5 transition ${
@@ -175,7 +219,21 @@ export const RecurringPlanPanel = memo(function RecurringPlanPanel({
                   <Repeat2 className="h-4 w-4" />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-semibold text-slate-950">{plan.title}</div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="truncate text-sm font-semibold text-slate-950">
+                      {plan.title}
+                    </span>
+                    {stat && stat.streak > 0 ? (
+                      <span className="inline-flex items-center gap-0.5 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-700">
+                        🔥 连续 {stat.streak} 天
+                      </span>
+                    ) : null}
+                    {stat && stat.doneDays > 0 ? (
+                      <span className="inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                        共 {stat.doneDays} 天
+                      </span>
+                    ) : null}
+                  </div>
                   <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
                     {linkedBook && linkedColor ? (
                       <>
@@ -190,6 +248,14 @@ export const RecurringPlanPanel = memo(function RecurringPlanPanel({
                     )}
                     <span>·</span>
                     <span>{plan.isActive ? "已启用" : "已停用"}</span>
+                    {stat && stat.daysSinceStart > 0 ? (
+                      <>
+                        <span>·</span>
+                        <span className="tabular-nums">
+                          坚持率 {Math.round((stat.doneDays / stat.daysSinceStart) * 100)}%
+                        </span>
+                      </>
+                    ) : null}
                   </div>
                 </div>
                 <div className="flex shrink-0 gap-1">
@@ -207,6 +273,14 @@ export const RecurringPlanPanel = memo(function RecurringPlanPanel({
                     type="button"
                   >
                     {plan.isActive ? "停用" : "启用"}
+                  </button>
+                  <button
+                    aria-label="删除每日习惯"
+                    className="flex h-8 w-8 items-center justify-center rounded-md text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                    onClick={() => onDeletePlan(plan.id)}
+                    type="button"
+                  >
+                    <Trash2 className="h-4 w-4" />
                   </button>
                 </div>
               </div>

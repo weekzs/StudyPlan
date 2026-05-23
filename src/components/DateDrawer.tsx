@@ -17,6 +17,7 @@ function formatEntrySummary(entry: ProgressEntry): string {
 
 type Props = {
   date: string;
+  isClosing?: boolean;
   books: Book[];
   allBooks: Book[];
   entries: ProgressEntry[];
@@ -35,6 +36,7 @@ type Props = {
 
 export const DateDrawer = memo(function DateDrawer({
   date,
+  isClosing = false,
   books,
   allBooks,
   entries,
@@ -53,7 +55,9 @@ export const DateDrawer = memo(function DateDrawer({
   const bookIds = new Set(books.map((b) => b.id));
   const booksById = new Map(books.map((b) => [b.id, b]));
   const allBooksById = new Map(allBooks.map((b) => [b.id, b]));
-  const dayEntries = entries.filter((e) => e.date === date && bookIds.has(e.bookId));
+  const dayEntries = entries.filter(
+    (e) => e.date === date && bookIds.has(e.bookId) && e.dailyPages > 0,
+  );
   const dayPlans = getPlansForDate(dailyPlans, date);
   const recurringDayPlans = getActiveRecurringPlansForDate(recurringPlans, date);
   const recurringDoneCount = recurringDayPlans.filter(
@@ -80,6 +84,15 @@ export const DateDrawer = memo(function DateDrawer({
     setEditingTitle("");
     setEditingBookId("");
   }, [date]);
+
+  // ESC 关闭抽屉
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [onClose]);
 
   async function submitNewPlan(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -108,7 +121,23 @@ export const DateDrawer = memo(function DateDrawer({
   }
 
   return (
-    <aside className="animate-drawer fixed inset-y-0 right-0 z-40 flex w-full max-w-[500px] flex-col border-l border-slate-200 bg-slate-50/95 shadow-panel backdrop-blur-sm">
+    <>
+      {/* 半透明遮罩：点击关闭抽屉 */}
+      <div
+        className={`fixed inset-0 z-30 bg-slate-950/20 backdrop-blur-[2px] ${
+          isClosing ? "animate-overlay-out" : "animate-overlay"
+        }`}
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <aside
+        className={`fixed inset-y-0 right-0 z-40 flex w-full max-w-[500px] flex-col border-l border-slate-200 bg-slate-50/95 shadow-panel backdrop-blur-sm ${
+          isClosing ? "animate-drawer-out" : "animate-drawer"
+        }`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${formatShortDate(date)} 详情`}
+      >
       <div className="border-b border-slate-200 bg-white px-5 py-4">
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -440,5 +469,6 @@ export const DateDrawer = memo(function DateDrawer({
         </section>
       </div>
     </aside>
+    </>
   );
 });

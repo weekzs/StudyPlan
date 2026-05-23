@@ -1,5 +1,6 @@
 import type {
   AppData,
+  Book,
   ProgressEntry,
   RecurringPlan,
   RecurringPlanLog,
@@ -10,10 +11,11 @@ import { createDefaultExamCountdown, createEmptyData } from "./progress";
 const DATA_API_URL = "/api/data";
 
 type StoredEntry = Partial<ProgressEntry> & Pick<ProgressEntry, "id" | "bookId" | "date" | "page">;
+type StoredBook = Partial<Book> & Pick<Book, "id" | "title" | "totalPages">;
 
 type StoredData = {
   version?: number;
-  books?: AppData["books"];
+  books?: StoredBook[];
   entries?: StoredEntry[];
   examCountdown?: AppData["examCountdown"];
   dailyPlans?: AppData["dailyPlans"];
@@ -21,6 +23,25 @@ type StoredData = {
   recurringPlanLogs?: Partial<RecurringPlanLog>[];
   notes?: Partial<StudyNote>[];
 };
+
+function normalizeBook(book: StoredBook): Book {
+  return {
+    id: book.id,
+    title: book.title,
+    totalPages: Number.isFinite(book.totalPages) ? Number(book.totalPages) : 0,
+    colorIndex: typeof book.colorIndex === "number" ? Number(book.colorIndex) : 0,
+    currentRound:
+      typeof book.currentRound === "number" && book.currentRound >= 1
+        ? Math.floor(book.currentRound)
+        : 1,
+    category:
+      typeof book.category === "string" && book.category.trim()
+        ? book.category.trim()
+        : null,
+    createdAt: book.createdAt ?? new Date().toISOString(),
+    updatedAt: book.updatedAt ?? new Date().toISOString(),
+  };
+}
 
 function normalizeEntry(entry: StoredEntry): ProgressEntry {
   const mode = entry.dailyPagesMode === "manual" ? "manual" : "auto";
@@ -41,6 +62,8 @@ function normalizeEntry(entry: StoredEntry): ProgressEntry {
     dailyPagesMode: mode,
     manualDailyPages,
     baselinePage: Number.isFinite(entry.baselinePage) ? Number(entry.baselinePage) : undefined,
+    round:
+      typeof entry.round === "number" && entry.round >= 1 ? Math.floor(entry.round) : 1,
     createdAt: entry.createdAt ?? new Date().toISOString(),
     updatedAt: entry.updatedAt ?? new Date().toISOString(),
   };
@@ -97,6 +120,10 @@ function normalizeStudyNote(note: Partial<StudyNote>): StudyNote | null {
       typeof note.colorIndex === "number" && Number.isFinite(note.colorIndex)
         ? Number(note.colorIndex)
         : 0,
+    dueDate: typeof note.dueDate === "string" && note.dueDate ? note.dueDate : null,
+    isDone: Boolean(note.isDone),
+    isArchived: Boolean(note.isArchived),
+    archivedAt: typeof note.archivedAt === "string" && note.archivedAt ? note.archivedAt : null,
     createdAt,
     updatedAt: note.updatedAt ?? createdAt,
   };
@@ -107,10 +134,28 @@ export function normalizeData(rawData: StoredData): AppData | null {
     return null;
   }
 
+  const books = rawData.books.map(normalizeBook);
+  const entries = rawData.entries.map(normalizeEntry);
+
+  // 数据迁移：v4 及更早版本，每本书的 currentRound 应该取该书 entries 的最大 round
+  // 这里只在某书 currentRound 仍为 1 但已有较大 round 的记录时调整
+  const roundByBook = new Map<string, number>();
+  for (const entry of entries) {
+    const prev = roundByBook.get(entry.bookId) ?? 1;
+    if (entry.round > prev) roundByBook.set(entry.bookId, entry.round);
+  }
+  const migratedBooks = books.map((book) => {
+    const maxRoundFromEntries = roundByBook.get(book.id) ?? 1;
+    if (book.currentRound < maxRoundFromEntries) {
+      return { ...book, currentRound: maxRoundFromEntries };
+    }
+    return book;
+  });
+
   return {
-    version: 4,
-    books: rawData.books,
-    entries: rawData.entries.map(normalizeEntry),
+    version: 5,
+    books: migratedBooks,
+    entries,
     examCountdown: rawData.examCountdown ?? createDefaultExamCountdown(),
     dailyPlans: Array.isArray(rawData.dailyPlans) ? rawData.dailyPlans : [],
     recurringPlans: Array.isArray(rawData.recurringPlans)

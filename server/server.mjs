@@ -34,7 +34,7 @@ function createDefaultExamCountdown() {
 
 function createEmptyData() {
   return {
-    version: 4,
+    version: 5,
     books: [],
     entries: [],
     examCountdown: createDefaultExamCountdown(),
@@ -42,6 +42,25 @@ function createEmptyData() {
     recurringPlans: [],
     recurringPlanLogs: [],
     notes: [],
+  };
+}
+
+function normalizeBook(book) {
+  return {
+    id: String(book?.id ?? ""),
+    title: String(book?.title ?? ""),
+    totalPages: Number.isFinite(book?.totalPages) ? Number(book.totalPages) : 0,
+    colorIndex: Number.isFinite(book?.colorIndex) ? Number(book.colorIndex) : 0,
+    currentRound:
+      Number.isFinite(book?.currentRound) && book.currentRound >= 1
+        ? Math.floor(book.currentRound)
+        : 1,
+    category:
+      typeof book?.category === "string" && book.category.trim()
+        ? book.category.trim()
+        : null,
+    createdAt: book?.createdAt ?? new Date().toISOString(),
+    updatedAt: book?.updatedAt ?? new Date().toISOString(),
   };
 }
 
@@ -64,6 +83,8 @@ function normalizeEntry(entry) {
     dailyPagesMode: mode,
     manualDailyPages,
     baselinePage: Number.isFinite(entry?.baselinePage) ? Number(entry.baselinePage) : undefined,
+    round:
+      Number.isFinite(entry?.round) && entry.round >= 1 ? Math.floor(entry.round) : 1,
     createdAt: entry?.createdAt ?? new Date().toISOString(),
     updatedAt: entry?.updatedAt ?? new Date().toISOString(),
   };
@@ -117,6 +138,10 @@ function normalizeStudyNote(note) {
     title: String(note.title ?? "复习便签"),
     body: String(note.body ?? ""),
     colorIndex: Number.isFinite(note.colorIndex) ? Number(note.colorIndex) : 0,
+    dueDate: typeof note.dueDate === "string" && note.dueDate ? note.dueDate : null,
+    isDone: Boolean(note.isDone),
+    isArchived: Boolean(note.isArchived),
+    archivedAt: typeof note.archivedAt === "string" && note.archivedAt ? note.archivedAt : null,
     createdAt,
     updatedAt: note.updatedAt ?? createdAt,
   };
@@ -127,10 +152,24 @@ function normalizeData(rawData) {
     return null;
   }
 
+  const books = rawData.books.map(normalizeBook);
+  const entries = rawData.entries.map(normalizeEntry);
+
+  // v4 -> v5 迁移：让 currentRound 至少等于 entries 里出现的最大 round
+  const roundByBook = new Map();
+  for (const entry of entries) {
+    const prev = roundByBook.get(entry.bookId) ?? 1;
+    if (entry.round > prev) roundByBook.set(entry.bookId, entry.round);
+  }
+  const migratedBooks = books.map((book) => {
+    const maxRound = roundByBook.get(book.id) ?? 1;
+    return book.currentRound < maxRound ? { ...book, currentRound: maxRound } : book;
+  });
+
   return {
-    version: 4,
-    books: rawData.books,
-    entries: rawData.entries.map(normalizeEntry),
+    version: 5,
+    books: migratedBooks,
+    entries,
     examCountdown: rawData.examCountdown ?? createDefaultExamCountdown(),
     dailyPlans: Array.isArray(rawData.dailyPlans) ? rawData.dailyPlans : [],
     recurringPlans: Array.isArray(rawData.recurringPlans)

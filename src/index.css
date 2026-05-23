@@ -8,14 +8,56 @@
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  --shadow-soft: 0 10px 30px rgba(35, 43, 61, 0.06), 0 4px 10px rgba(35, 43, 61, 0.03);
+  --shadow-panel: 0 20px 60px rgba(35, 43, 61, 0.08), 0 8px 20px rgba(35, 43, 61, 0.04);
+  --shadow-press: 0 4px 12px rgba(35, 43, 61, 0.05);
 }
 
 body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
-  background: linear-gradient(165deg, #f0f4f8 0%, #e8eef5 40%, #f5f3ff 100%);
+  background:
+    radial-gradient(ellipse at top right, rgba(167, 139, 250, 0.12), transparent 50%),
+    radial-gradient(ellipse at bottom left, rgba(52, 211, 153, 0.10), transparent 50%),
+    linear-gradient(165deg, #f0f4f8 0%, #e8eef5 40%, #f5f3ff 100%);
+  background-attachment: fixed;
   color: #1f2937;
+  font-family:
+    "Inter",
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    "PingFang SC",
+    "Microsoft YaHei",
+    "Noto Sans SC",
+    "Source Han Sans CN",
+    "Hiragino Sans GB",
+    "WenQuanYi Micro Hei",
+    "Helvetica Neue",
+    Arial,
+    sans-serif,
+    "Apple Color Emoji",
+    "Segoe UI Emoji";
+}
+
+/* 让 form 控件继承字体（很多浏览器默认 textarea/input 会用系统等宽，导致中文字体不一致） */
+input,
+textarea,
+select,
+button {
+  font-family: inherit;
+}
+
+/* 数字使用更适合的栈 */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+
+/* 占位符字体也跟随主字体 */
+::placeholder {
+  font-family: inherit;
 }
 
 button,
@@ -25,15 +67,102 @@ textarea {
   font: inherit;
 }
 
+/* 页面切换 fade-in */
+@keyframes page-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.page-fade-in {
+  animation: page-fade-in 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ────────────────────────────────────────────────────────
+   全局：交互元素的鼠标样式
+   ──────────────────────────────────────────────────────── */
+button,
+[role="button"],
+a,
+label[for],
+summary {
+  cursor: pointer;
+}
+
+button:disabled,
+[role="button"][aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+input[type="number"],
+input[type="text"],
+input[type="date"],
+textarea,
+select {
+  cursor: text;
+}
+
+select,
+input[type="date"]::-webkit-calendar-picker-indicator,
+input[type="checkbox"],
+input[type="radio"] {
+  cursor: pointer;
+}
+
+/* 主要 CTA 按钮：使用更明显的 grab 风格 */
+.cursor-card {
+  cursor: pointer;
+}
+
+/* date 输入控件的图标 hover 强调 */
+input[type="date"]::-webkit-calendar-picker-indicator {
+  opacity: 0.55;
+  transition: opacity 0.15s;
+}
+input[type="date"]:hover::-webkit-calendar-picker-indicator {
+  opacity: 1;
+}
+
+/* ────────────────────────────────────────────────────────
+   按钮按压 / 浮起反馈（轻量、统一）
+   ──────────────────────────────────────────────────────── */
+button:not(:disabled):active,
+[role="button"]:not([aria-disabled="true"]):active {
+  transform: scale(0.97);
+}
+
+/* 焦点环：更精致的渐进色 */
 button:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid rgba(54, 120, 214, 0.5);
+  outline-offset: 2px;
+  border-radius: inherit;
+}
+
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 3px solid rgba(54, 120, 214, 0.28);
-  outline-offset: 2px;
+  outline: 2px solid rgba(54, 120, 214, 0.4);
+  outline-offset: 1px;
 }
 
-/* Smooth card hover with subtle lift */
+/* 按钮按压反馈：所有按钮共享 */
+button:not(:disabled),
+[role="button"]:not([aria-disabled="true"]) {
+  transition:
+    transform 120ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+/* 卡片悬浮 */
 .float-card {
   transition:
     transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -44,9 +173,7 @@ textarea:focus-visible {
 
 .float-card:hover {
   transform: translateY(-3px);
-  box-shadow:
-    0 20px 48px rgba(35, 43, 61, 0.08),
-    0 8px 16px rgba(35, 43, 61, 0.04);
+  box-shadow: var(--shadow-panel);
 }
 
 .float-card-sm {
@@ -58,70 +185,138 @@ textarea:focus-visible {
 
 .float-card-sm:hover {
   transform: translateY(-1.5px);
-  box-shadow:
-    0 14px 32px rgba(35, 43, 61, 0.07),
-    0 4px 12px rgba(35, 43, 61, 0.03);
+  box-shadow: var(--shadow-soft);
 }
 
-/* Toast notification slide-in */
+/* 当 float-card 是按钮且被按压时不要叠加 scale */
+button.float-card:not(:disabled):active,
+button.float-card-sm:not(:disabled):active {
+  transform: translateY(-1px) scale(0.99);
+}
+
+/* 边框渐变高亮，用作强调卡片 */
+.gradient-border {
+  position: relative;
+  background-clip: padding-box;
+}
+
+.gradient-border::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.4), rgba(99, 102, 241, 0.3) 50%, rgba(244, 114, 182, 0.3));
+  -webkit-mask:
+    linear-gradient(#000, #000) content-box,
+    linear-gradient(#000, #000);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+/* 轻微的光晕，用在 hero 卡片上 */
+.hero-glow {
+  position: relative;
+  isolation: isolate;
+}
+
+.hero-glow::after {
+  content: "";
+  position: absolute;
+  inset: -40%;
+  background: radial-gradient(circle at 30% 20%, rgba(16, 185, 129, 0.18), transparent 50%);
+  z-index: -1;
+  pointer-events: none;
+}
+
+/* 数字放大动画 */
+@keyframes number-pop {
+  0% { transform: scale(0.92); opacity: 0; }
+  60% { transform: scale(1.04); opacity: 1; }
+  100% { transform: scale(1); }
+}
+
+.animate-number {
+  animation: number-pop 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Toast 滑入 */
 @keyframes toast-in {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 12px);
-  }
-  to {
-    opacity: 1;
-    transform: translate(-50%, 0);
-  }
+  from { opacity: 0; transform: translate(-50%, 12px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
 }
 
 .animate-toast {
   animation: toast-in 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-/* Drawer slide-in from right */
+/* Drawer 滑入 / 滑出 */
 @keyframes drawer-in {
-  from {
-    opacity: 0;
-    transform: translateX(24px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
+  from { opacity: 0; transform: translateX(24px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes drawer-out {
+  from { opacity: 1; transform: translateX(0); }
+  to { opacity: 0; transform: translateX(32px); }
 }
 
 .animate-drawer {
-  animation: drawer-in 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: drawer-in 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-/* Modal fade-in with scale */
+.animate-drawer-out {
+  animation: drawer-out 220ms cubic-bezier(0.4, 0, 0.6, 1) forwards;
+}
+
+/* 遮罩淡入 / 淡出 */
+@keyframes overlay-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes overlay-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+.animate-overlay {
+  animation: overlay-in 220ms ease-out forwards;
+}
+
+.animate-overlay-out {
+  animation: overlay-out 200ms ease-in forwards;
+}
+
+/* Modal 缩放入场 / 出场 */
 @keyframes modal-in {
-  from {
-    opacity: 0;
-    transform: scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes modal-out {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(0.96); }
 }
 
 .animate-modal {
   animation: modal-in 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-/* Saving indicator pulse */
+.animate-modal-out {
+  animation: modal-out 200ms ease-in forwards;
+}
+
+/* 保存指示呼吸 */
 @keyframes saving-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.6; }
 }
 
-.animate-saving {
-  animation: saving-pulse 1.2s ease-in-out infinite;
-}
+.animate-saving { animation: saving-pulse 1.2s ease-in-out infinite; }
 
-/* Progress bar shimmer */
+/* 进度条流光 */
 @keyframes shimmer {
   from { background-position: -200% 0; }
   to { background-position: 200% 0; }
@@ -132,10 +327,20 @@ textarea:focus-visible {
   background-image: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(255, 255, 255, 0.3) 50%,
+    rgba(255, 255, 255, 0.32) 50%,
     transparent 100%
   );
   animation: shimmer 2.5s ease-in-out infinite;
+}
+
+/* 圆点跳动 */
+@keyframes dot-bounce {
+  0%, 100% { transform: translate(-50%, -50%) scale(1); }
+  50% { transform: translate(-50%, -50%) scale(1.15); }
+}
+
+.animate-dot-pulse {
+  animation: dot-bounce 2s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -146,25 +351,23 @@ textarea:focus-visible {
   }
 
   .float-card,
-  .float-card-sm {
+  .float-card-sm,
+  button:not(:disabled) {
     transition: none;
   }
 
   .float-card:hover,
-  .float-card-sm:hover {
+  .float-card-sm:hover,
+  button:not(:disabled):active {
     transform: none;
   }
 
   .animate-toast,
   .animate-drawer,
-  .animate-modal {
-    animation: none;
-  }
-
-  .animate-saving {
-    animation: none;
-  }
-
+  .animate-modal,
+  .animate-number,
+  .animate-saving,
+  .animate-dot-pulse,
   .progress-shimmer {
     animation: none;
   }
@@ -174,20 +377,32 @@ textarea:focus-visible {
   background: rgba(21, 154, 116, 0.18);
 }
 
-/* Scrollbar styling for drawer */
-.custom-scrollbar::-webkit-scrollbar {
-  width: 6px;
-}
-
-.custom-scrollbar::-webkit-scrollbar-track {
-  background: transparent;
-}
-
+/* 自定义滚动条 */
+.custom-scrollbar::-webkit-scrollbar { width: 6px; }
+.custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
 .custom-scrollbar::-webkit-scrollbar-thumb {
   background: rgba(148, 163, 184, 0.4);
   border-radius: 3px;
 }
-
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.6);
+}
+
+/* 整页滚动条 */
+html {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.4) transparent;
+}
+html::-webkit-scrollbar { width: 10px; }
+html::-webkit-scrollbar-track { background: transparent; }
+html::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 5px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+html::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.55);
+  background-clip: padding-box;
+  border: 2px solid transparent;
 }
