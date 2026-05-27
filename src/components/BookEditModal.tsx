@@ -7,6 +7,7 @@ type Props = {
   book: Book;
   isClosing?: boolean;
   entries: ProgressEntry[];
+  roundDeadline?: string | null;
   /** 已有分类列表，用作 datalist 自动补全。 */
   existingCategories?: string[];
   onClose: () => void;
@@ -15,6 +16,7 @@ type Props = {
     title: string,
     totalPages: number,
     category?: string | null,
+    deadline?: string | null,
   ) => Promise<boolean>;
 };
 
@@ -22,6 +24,7 @@ export const BookEditModal = memo(function BookEditModal({
   book,
   isClosing = false,
   entries,
+  roundDeadline = null,
   existingCategories = [],
   onClose,
   onSave,
@@ -29,6 +32,7 @@ export const BookEditModal = memo(function BookEditModal({
   const [titleDraft, setTitleDraft] = useState(book.title);
   const [totalPagesDraft, setTotalPagesDraft] = useState(String(book.totalPages));
   const [categoryDraft, setCategoryDraft] = useState(book.category ?? "");
+  const [deadlineDraft, setDeadlineDraft] = useState(roundDeadline ?? "");
   const [error, setError] = useState("");
   const currentPage = getBookStats(book, entries).currentPage;
   const datalistId = useId();
@@ -37,8 +41,9 @@ export const BookEditModal = memo(function BookEditModal({
     setTitleDraft(book.title);
     setTotalPagesDraft(String(book.totalPages));
     setCategoryDraft(book.category ?? "");
+    setDeadlineDraft(roundDeadline ?? "");
     setError("");
-  }, [book.id, book.title, book.totalPages, book.category]);
+  }, [book.id, book.title, book.totalPages, book.category, roundDeadline]);
 
   // ESC 关闭
   useEffect(() => {
@@ -66,7 +71,13 @@ export const BookEditModal = memo(function BookEditModal({
       return;
     }
 
-    const saved = await onSave(book.id, titleDraft, totalPages, categoryDraft || null);
+    const saved = await onSave(
+      book.id,
+      titleDraft,
+      totalPages,
+      categoryDraft || null,
+      deadlineDraft || null,
+    );
     if (!saved) setError("保存失败，请检查输入。");
   }
 
@@ -139,6 +150,18 @@ export const BookEditModal = memo(function BookEditModal({
               type="number"
               value={totalPagesDraft}
             />
+          </label>
+          <label className="block text-sm font-medium text-slate-700">
+            当前轮截止日期（可选）
+            <input
+              className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-950 transition focus:border-blue-400 focus:bg-white"
+              onChange={(e) => setDeadlineDraft(e.target.value)}
+              type="date"
+              value={deadlineDraft}
+            />
+            <span className="mt-1 block text-xs text-slate-500">
+              设置后会按剩余页数和剩余天数显示每天应学多少页。
+            </span>
           </label>
           <div className="rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-500">
             当前已读 {currentPage} 页，总页数不能低于这个数。

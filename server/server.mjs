@@ -1,8 +1,10 @@
 import { createReadStream } from "node:fs";
-import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import Busboy from "busboy";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
@@ -10,18 +12,29 @@ const distDir = path.join(root, "dist");
 const host = process.env.HOST ?? "0.0.0.0";
 const port = Number(process.env.PORT ?? 8080);
 const dataFile = process.env.DATA_FILE ?? "/data/study-plan-data.json";
+const dataDir = path.dirname(dataFile);
+const uploadsDir = process.env.UPLOADS_DIR ?? path.join(dataDir, "uploads");
 const maxBodySize = 1024 * 1024;
+const maxAssetSize = 10 * 1024 * 1024;
 
 const mimeTypes = new Map([
   [".css", "text/css; charset=utf-8"],
   [".html", "text/html; charset=utf-8"],
   [".ico", "image/x-icon"],
+  [".jpg", "image/jpeg"],
+  [".jpeg", "image/jpeg"],
   [".js", "text/javascript; charset=utf-8"],
   [".json", "application/json; charset=utf-8"],
   [".png", "image/png"],
   [".svg", "image/svg+xml"],
   [".txt", "text/plain; charset=utf-8"],
   [".webp", "image/webp"],
+]);
+
+const allowedImageTypes = new Map([
+  ["image/jpeg", "jpg"],
+  ["image/png", "png"],
+  ["image/webp", "webp"],
 ]);
 
 function createDefaultExamCountdown() {
@@ -34,7 +47,7 @@ function createDefaultExamCountdown() {
 
 function createEmptyData() {
   return {
-    version: 5,
+    version: 6,
     books: [],
     entries: [],
     examCountdown: createDefaultExamCountdown(),
@@ -42,6 +55,9 @@ function createEmptyData() {
     recurringPlans: [],
     recurringPlanLogs: [],
     notes: [],
+    roundGoals: [],
+    studyAssets: [],
+    studyRecords: [],
   };
 }
 
@@ -147,6 +163,72 @@ function normalizeStudyNote(note) {
   };
 }
 
+function normalizeRoundGoal(goal) {
+  if (!goal?.id || !goal?.bookId || !goal?.deadline) {
+    return null;
+  }
+
+  const createdAt = goal.createdAt ?? new Date().toISOString();
+
+  return {
+    id: String(goal.id),
+    bookId: String(goal.bookId),
+    round:
+      Number.isFinite(goal.round) && goal.round >= 1 ? Math.floor(goal.round) : 1,
+    deadline: String(goal.deadline),
+    createdAt,
+    updatedAt: goal.updatedAt ?? createdAt,
+  };
+}
+
+function normalizeStudyAsset(asset) {
+  if (!asset?.id || !asset?.originalPath || !asset?.thumbPath) {
+    return null;
+  }
+
+  const mimeType = typeof asset.mimeType === "string" ? asset.mimeType : "image/jpeg";
+  const extension =
+    asset.extension === "png" || asset.extension === "webp" || asset.extension === "jpg"
+      ? asset.extension
+      : mimeType === "image/png"
+        ? "png"
+        : mimeType === "image/webp"
+          ? "webp"
+          : "jpg";
+
+  return {
+    id: String(asset.id),
+    originalName: String(asset.originalName ?? "study-record-image"),
+    mimeType,
+    size: Number.isFinite(asset.size) ? Number(asset.size) : 0,
+    extension,
+    originalPath: String(asset.originalPath),
+    thumbPath: String(asset.thumbPath),
+    createdAt: asset.createdAt ?? new Date().toISOString(),
+  };
+}
+
+function normalizeStudyRecord(record) {
+  if (!record?.id || !record?.date) {
+    return null;
+  }
+
+  const createdAt = record.createdAt ?? new Date().toISOString();
+
+  return {
+    id: String(record.id),
+    date: String(record.date),
+    title: String(record.title ?? "学习记录"),
+    note: String(record.note ?? ""),
+    bookId: record.bookId ? String(record.bookId) : null,
+    dailyPlanId: record.dailyPlanId ? String(record.dailyPlanId) : null,
+    recurringPlanId: record.recurringPlanId ? String(record.recurringPlanId) : null,
+    assetIds: Array.isArray(record.assetIds) ? record.assetIds.map(String).slice(0, 6) : [],
+    createdAt,
+    updatedAt: record.updatedAt ?? createdAt,
+  };
+}
+
 function normalizeData(rawData) {
   if (!rawData || !Array.isArray(rawData.books) || !Array.isArray(rawData.entries)) {
     return null;
@@ -167,7 +249,7 @@ function normalizeData(rawData) {
   });
 
   return {
-    version: 5,
+    version: 6,
     books: migratedBooks,
     entries,
     examCountdown: rawData.examCountdown ?? createDefaultExamCountdown(),
@@ -180,6 +262,15 @@ function normalizeData(rawData) {
       : [],
     notes: Array.isArray(rawData.notes)
       ? rawData.notes.map(normalizeStudyNote).filter(Boolean)
+      : [],
+    roundGoals: Array.isArray(rawData.roundGoals)
+      ? rawData.roundGoals.map(normalizeRoundGoal).filter(Boolean)
+      : [],
+    studyAssets: Array.isArray(rawData.studyAssets)
+      ? rawData.studyAssets.map(normalizeStudyAsset).filter(Boolean)
+      : [],
+    studyRecords: Array.isArray(rawData.studyRecords)
+      ? rawData.studyRecords.map(normalizeStudyRecord).filter(Boolean)
       : [],
   };
 }
@@ -252,6 +343,183 @@ async function handleDataApi(request, response) {
   response.end();
 }
 
+function createHttpError(statusCode, message) {
+  return Object.assign(new Error(message), { statusCode });
+}
+
+function safeAssetPath(relativePath) {
+  const resolvedPath = path.resolve(dataDir, relativePath);
+  const resolvedUploadsDir = path.resolve(uploadsDir);
+
+  if (
+    resolvedPath !== resolvedUploadsDir &&
+    !resolvedPath.startsWith(`${resolvedUploadsDir}${path.sep}`)
+  ) {
+    throw createHttpError(403, "Invalid asset path.");
+  }
+
+  return resolvedPath;
+}
+
+function relativeAssetPath(filePath) {
+  return path.relative(dataDir, filePath).replaceAll(path.sep, "/");
+}
+
+function sanitizeFileName(fileName) {
+  return path.basename(fileName || "image").replace(/[^\w.\-\u4e00-\u9fa5]/g, "_");
+}
+
+function readMultipartAsset(request) {
+  return new Promise((resolve, reject) => {
+    const contentType = request.headers["content-type"] ?? "";
+    if (!contentType.includes("multipart/form-data")) {
+      reject(createHttpError(415, "Asset upload must use multipart/form-data."));
+      return;
+    }
+
+    const busboy = Busboy({
+      headers: request.headers,
+      limits: {
+        files: 2,
+        fileSize: maxAssetSize,
+      },
+    });
+    const files = new Map();
+    let pendingError = null;
+
+    busboy.on("file", (fieldName, file, info) => {
+      if (fieldName !== "file" && fieldName !== "thumb") {
+        file.resume();
+        return;
+      }
+
+      const extension = allowedImageTypes.get(info.mimeType);
+      if (!extension) {
+        pendingError = createHttpError(415, "Only jpg, png and webp images are supported.");
+        file.resume();
+        return;
+      }
+
+      const chunks = [];
+      let size = 0;
+
+      file.on("data", (chunk) => {
+        size += chunk.length;
+        chunks.push(chunk);
+      });
+      file.on("limit", () => {
+        pendingError = createHttpError(413, "Single image must be 10 MB or smaller.");
+        file.resume();
+      });
+      file.on("end", () => {
+        if (!pendingError) {
+          files.set(fieldName, {
+            buffer: Buffer.concat(chunks),
+            extension,
+            fileName: sanitizeFileName(info.filename),
+            mimeType: info.mimeType,
+            size,
+          });
+        }
+      });
+    });
+
+    busboy.on("error", reject);
+    busboy.on("finish", () => {
+      if (pendingError) {
+        reject(pendingError);
+        return;
+      }
+
+      const original = files.get("file");
+      if (!original) {
+        reject(createHttpError(400, "Missing image file."));
+        return;
+      }
+
+      resolve({ original, thumb: files.get("thumb") ?? original });
+    });
+
+    request.pipe(busboy);
+  });
+}
+
+async function handleAssetUpload(request, response) {
+  const { original, thumb } = await readMultipartAsset(request);
+  const createdAt = new Date().toISOString();
+  const monthFolder = createdAt.slice(0, 7);
+  const assetId = `asset_${randomUUID()}`;
+  const targetDir = path.join(uploadsDir, monthFolder);
+  const originalPath = path.join(targetDir, `${assetId}.${original.extension}`);
+  const thumbPath = path.join(targetDir, `${assetId}.thumb.${thumb.extension}`);
+
+  await mkdir(targetDir, { recursive: true });
+  await writeFile(originalPath, original.buffer);
+  await writeFile(thumbPath, thumb.buffer);
+
+  sendJson(response, 201, {
+    id: assetId,
+    originalName: original.fileName,
+    mimeType: original.mimeType,
+    size: original.size,
+    extension: original.extension,
+    originalPath: relativeAssetPath(originalPath),
+    thumbPath: relativeAssetPath(thumbPath),
+    createdAt,
+  });
+}
+
+async function sendAssetFile(response, asset, variant) {
+  const relativePath = variant === "thumb" ? asset.thumbPath : asset.originalPath;
+  const filePath = safeAssetPath(relativePath);
+  const extension = path.extname(filePath);
+
+  response.writeHead(200, {
+    "Cache-Control": "public, max-age=604800",
+    "Content-Type": mimeTypes.get(extension) ?? asset.mimeType ?? "application/octet-stream",
+  });
+  createReadStream(filePath).pipe(response);
+}
+
+async function handleAssetApi(request, response, pathname) {
+  if (request.method === "POST" && pathname === "/api/assets") {
+    await handleAssetUpload(request, response);
+    return;
+  }
+
+  const match = pathname.match(/^\/api\/assets\/([^/]+)(?:\/(thumb|original))?$/);
+  if (!match) {
+    sendJson(response, 404, { ok: false, message: "Asset route not found." });
+    return;
+  }
+
+  const [, assetId, variant] = match;
+  const data = await readData();
+  const asset = data.studyAssets.find((item) => item.id === assetId);
+
+  if (!asset) {
+    sendJson(response, 404, { ok: false, message: "Asset not found." });
+    return;
+  }
+
+  if (request.method === "GET" && (variant === "thumb" || variant === "original")) {
+    await sendAssetFile(response, asset, variant);
+    return;
+  }
+
+  if (request.method === "DELETE" && !variant) {
+    await Promise.allSettled([
+      unlink(safeAssetPath(asset.originalPath)),
+      unlink(safeAssetPath(asset.thumbPath)),
+    ]);
+    sendJson(response, 200, { ok: true });
+    return;
+  }
+
+  response.writeHead(405, { Allow: "GET, POST, DELETE" });
+  response.end();
+}
+
 async function sendStaticFile(response, filePath) {
   const extension = path.extname(filePath);
   response.writeHead(200, {
@@ -287,8 +555,15 @@ async function handleStatic(request, response) {
 
 const server = createServer(async (request, response) => {
   try {
-    if (request.url?.startsWith("/api/data")) {
+    const pathname = new URL(request.url ?? "/", `http://${host}`).pathname;
+
+    if (pathname === "/api/data") {
       await handleDataApi(request, response);
+      return;
+    }
+
+    if (pathname === "/api/assets" || pathname.startsWith("/api/assets/")) {
+      await handleAssetApi(request, response, pathname);
       return;
     }
 

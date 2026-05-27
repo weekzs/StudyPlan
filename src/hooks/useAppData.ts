@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { AppData, BookStats } from "../types";
+import type { AppData, BookStats, StudyAsset } from "../types";
 import {
   addBook,
   addDailyPlan,
   addRecurringPlan,
+  addStudyAssets,
   addStudyNote,
+  addStudyRecord,
   archiveStudyNote,
   createEmptyData,
   deleteBook,
@@ -12,6 +14,7 @@ import {
   deleteProgressEntry,
   deleteRecurringPlan,
   deleteStudyNote,
+  deleteStudyRecord,
   getBookStats,
   startNewRound,
   toggleDailyPlan,
@@ -23,10 +26,12 @@ import {
   updateDailyPlan,
   updateRecurringPlan,
   updateStudyNote,
+  updateStudyRecord,
   upsertProgressEntry,
 } from "../lib/progress";
 import { loadData, saveData } from "../lib/storage";
 import { monthString, todayString } from "../lib/date";
+import { deleteStudyAsset } from "../lib/assets";
 
 export type NoticeType = "success" | "error";
 export type Notice = { type: NoticeType; message: string } | null;
@@ -59,8 +64,8 @@ export function useAppData() {
   }, [data.books, editingBookId, selectedBookId]);
 
   const bookStats: BookStats[] = useMemo(
-    () => data.books.map((book) => getBookStats(book, data.entries, today)),
-    [data.books, data.entries, today],
+    () => data.books.map((book) => getBookStats(book, data.entries, today, data.roundGoals)),
+    [data.books, data.entries, data.roundGoals, today],
   );
 
   const selectedBook = useMemo(
@@ -74,8 +79,9 @@ export function useAppData() {
   );
 
   const selectedStats = useMemo(
-    () => (selectedBook ? getBookStats(selectedBook, data.entries, today) : null),
-    [selectedBook, data.entries, today],
+    () =>
+      selectedBook ? getBookStats(selectedBook, data.entries, today, data.roundGoals) : null,
+    [selectedBook, data.entries, data.roundGoals, today],
   );
 
   function showNotice(type: NoticeType, message: string) {
@@ -116,8 +122,13 @@ export function useAppData() {
   }
 
   const handleAddBook = useCallback(
-    async (title: string, totalPages: number, category?: string | null): Promise<boolean> => {
-      const result = addBook(data, title, totalPages, category ?? null);
+    async (
+      title: string,
+      totalPages: number,
+      category?: string | null,
+      deadline?: string | null,
+    ): Promise<boolean> => {
+      const result = addBook(data, title, totalPages, category ?? null, deadline ?? null);
       if (!result.ok) {
         showNotice("error", result.message);
         return false;
@@ -140,8 +151,9 @@ export function useAppData() {
       title: string,
       totalPages: number,
       category?: string | null,
+      deadline?: string | null,
     ): Promise<boolean> => {
-      const result = updateBook(data, bookId, title, totalPages, category ?? null);
+      const result = updateBook(data, bookId, title, totalPages, category ?? null, deadline ?? null);
       if (!result.ok) {
         showNotice("error", result.message);
         return false;
@@ -221,13 +233,92 @@ export function useAppData() {
   );
 
   const handleStartNewRound = useCallback(
-    async (bookId: string): Promise<boolean> => {
-      const result = startNewRound(data, bookId);
+    async (bookId: string, deadline?: string | null): Promise<boolean> => {
+      const result = startNewRound(data, bookId, deadline ?? null);
       if (!result.ok) {
         showNotice("error", result.message);
         return false;
       }
       return commitData(result.data, "已开启新一轮复习，进度从 0 开始。");
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
+  const handleAddStudyRecord = useCallback(
+    async (
+      date: string,
+      title: string,
+      note: string,
+      bookId: string | null,
+      dailyPlanId: string | null,
+      recurringPlanId: string | null,
+      assets: StudyAsset[],
+    ): Promise<boolean> => {
+      const dataWithAssets = addStudyAssets(data, assets);
+      const result = addStudyRecord(
+        dataWithAssets,
+        date,
+        title,
+        note,
+        bookId,
+        dailyPlanId,
+        recurringPlanId,
+        assets.map((asset) => asset.id),
+      );
+      if (!result.ok) {
+        showNotice("error", result.message);
+        await Promise.allSettled(assets.map((asset) => deleteStudyAsset(asset.id)));
+        return false;
+      }
+      return commitData(result.data, "学习记录已保存。");
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
+  const handleUpdateStudyRecord = useCallback(
+    async (
+      recordId: string,
+      title: string,
+      note: string,
+      bookId: string | null,
+      dailyPlanId: string | null,
+      recurringPlanId: string | null,
+    ): Promise<boolean> => {
+      const result = updateStudyRecord(
+        data,
+        recordId,
+        title,
+        note,
+        bookId,
+        dailyPlanId,
+        recurringPlanId,
+      );
+      if (!result.ok) {
+        showNotice("error", result.message);
+        return false;
+      }
+      return commitData(result.data, "学习记录已更新。");
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data],
+  );
+
+  const handleDeleteStudyRecord = useCallback(
+    async (recordId: string) => {
+      const record = data.studyRecords.find((item) => item.id === recordId);
+      if (!record) return;
+      if (!window.confirm("删除这条学习记录和只属于它的图片？")) return;
+
+      const remainingAssetIds = new Set(
+        data.studyRecords
+          .filter((item) => item.id !== recordId)
+          .flatMap((item) => item.assetIds),
+      );
+      const orphanAssetIds = record.assetIds.filter((assetId) => !remainingAssetIds.has(assetId));
+      await Promise.allSettled(orphanAssetIds.map((assetId) => deleteStudyAsset(assetId)));
+      await commitData(deleteStudyRecord(data, recordId), "学习记录已删除。");
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [data],
@@ -447,6 +538,9 @@ export function useAppData() {
     handleSaveProgress,
     handleDeleteProgress,
     handleStartNewRound,
+    handleAddStudyRecord,
+    handleUpdateStudyRecord,
+    handleDeleteStudyRecord,
     handleAddDailyPlan,
     handleUpdateDailyPlan,
     handleToggleDailyPlan,

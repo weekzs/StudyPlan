@@ -9,11 +9,14 @@ import type {
   ProgressEntry,
   RecurringPlan,
   RecurringPlanLog,
+  RoundGoal,
+  StudyAsset,
   StudyDay,
   StudyNote,
+  StudyRecord,
   StudySummary,
 } from "../types";
-import { addDays, todayString } from "./date";
+import { addDays, daysUntil, todayString } from "./date";
 
 export const BOOK_COLORS = [
   { name: "青绿", solid: "#159A74", soft: "#E4F7EF", text: "#0D6F54", border: "#8CD8BE" },
@@ -35,7 +38,7 @@ export const NOTE_COLORS = [
 
 export function createEmptyData(): AppData {
   return {
-    version: 5,
+    version: 6,
     books: [],
     entries: [],
     examCountdown: createDefaultExamCountdown(),
@@ -43,6 +46,9 @@ export function createEmptyData(): AppData {
     recurringPlans: [],
     recurringPlanLogs: [],
     notes: [],
+    roundGoals: [],
+    studyAssets: [],
+    studyRecords: [],
   };
 }
 
@@ -297,6 +303,7 @@ export function getBookStats(
   book: Book,
   entries: ProgressEntry[],
   today = todayString(),
+  roundGoals: RoundGoal[] = [],
 ): BookStats {
   const currentRound = Math.max(1, book.currentRound);
   const roundEntries = getBookRoundEntries(entries, book.id, currentRound);
@@ -324,6 +331,25 @@ export function getBookStats(
 
   const rounds = summarizeBookRounds(book, entries);
   const completedRounds = rounds.filter((r) => r.isComplete).length;
+  const roundGoal =
+    roundGoals.find((goal) => goal.bookId === book.id && goal.round === currentRound) ?? null;
+  const roundDeadline = roundGoal?.deadline ?? null;
+  const daysToDeadline = roundDeadline ? daysUntil(today, roundDeadline) : null;
+  const dailyRequiredPages =
+    roundDeadline && !isComplete
+      ? daysToDeadline !== null && daysToDeadline > 0
+        ? Math.ceil(remainingPages / daysToDeadline)
+        : remainingPages
+      : null;
+  const deadlineStatus: BookStats["deadlineStatus"] = isComplete
+    ? "complete"
+    : !roundDeadline
+      ? "none"
+      : daysToDeadline === 0
+        ? "due-today"
+        : daysToDeadline !== null && daysToDeadline < 0
+          ? "overdue"
+          : "active";
 
   return {
     book,
@@ -341,6 +367,10 @@ export function getBookStats(
     currentRound,
     completedRounds,
     rounds,
+    roundDeadline,
+    daysToDeadline,
+    dailyRequiredPages,
+    deadlineStatus,
   };
 }
 
@@ -349,6 +379,7 @@ export function addBook(
   title: string,
   totalPages: number,
   category: string | null = null,
+  deadline: string | null = null,
 ): MutationResult {
   const trimmedTitle = title.trim();
   const normalizedTotalPages = normalizePage(totalPages);
@@ -379,6 +410,19 @@ export function addBook(
     data: {
       ...data,
       books: [...data.books, book],
+      roundGoals: deadline
+        ? [
+            ...data.roundGoals,
+            {
+              id: createId("goal"),
+              bookId: book.id,
+              round: 1,
+              deadline,
+              createdAt: now,
+              updatedAt: now,
+            },
+          ]
+        : data.roundGoals,
     },
   };
 }
@@ -389,6 +433,7 @@ export function updateBook(
   title: string,
   totalPages: number,
   category: string | null = null,
+  deadline: string | null = null,
 ): MutationResult {
   const book = data.books.find((item) => item.id === bookId);
 
@@ -414,6 +459,30 @@ export function updateBook(
     return { ok: false, message: `总页数不能小于当前已读页 ${currentPage}。` };
   }
 
+  const now = new Date().toISOString();
+  const existingGoal = data.roundGoals.find(
+    (goal) => goal.bookId === bookId && goal.round === book.currentRound,
+  );
+  const nextRoundGoals = deadline
+    ? existingGoal
+      ? data.roundGoals.map((goal) =>
+          goal.id === existingGoal.id ? { ...goal, deadline, updatedAt: now } : goal,
+        )
+      : [
+          ...data.roundGoals,
+          {
+            id: createId("goal"),
+            bookId,
+            round: book.currentRound,
+            deadline,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ]
+    : data.roundGoals.filter(
+        (goal) => !(goal.bookId === bookId && goal.round === book.currentRound),
+      );
+
   return {
     ok: true,
     data: {
@@ -425,16 +494,21 @@ export function updateBook(
               title: trimmedTitle,
               totalPages: normalizedTotalPages,
               category: trimmedCategory,
-              updatedAt: new Date().toISOString(),
+              updatedAt: now,
             }
           : item,
       ),
+      roundGoals: nextRoundGoals,
     },
   };
 }
 
 /** 开启下一轮复习。当前轮必须已经看完。 */
-export function startNewRound(data: AppData, bookId: string): MutationResult {
+export function startNewRound(
+  data: AppData,
+  bookId: string,
+  deadline: string | null = null,
+): MutationResult {
   const book = data.books.find((item) => item.id === bookId);
   if (!book) {
     return { ok: false, message: "没有找到这本书。" };
@@ -449,15 +523,29 @@ export function startNewRound(data: AppData, bookId: string): MutationResult {
   }
 
   const now = new Date().toISOString();
+  const nextRound = book.currentRound + 1;
   return {
     ok: true,
     data: {
       ...data,
       books: data.books.map((item) =>
         item.id === bookId
-          ? { ...item, currentRound: item.currentRound + 1, updatedAt: now }
+          ? { ...item, currentRound: nextRound, updatedAt: now }
           : item,
       ),
+      roundGoals: deadline
+        ? [
+            ...data.roundGoals,
+            {
+              id: createId("goal"),
+              bookId,
+              round: nextRound,
+              deadline,
+              createdAt: now,
+              updatedAt: now,
+            },
+          ]
+        : data.roundGoals,
     },
   };
 }
@@ -467,6 +555,7 @@ export function deleteBook(data: AppData, bookId: string): AppData {
     ...data,
     books: data.books.filter((book) => book.id !== bookId),
     entries: data.entries.filter((entry) => entry.bookId !== bookId),
+    roundGoals: data.roundGoals.filter((goal) => goal.bookId !== bookId),
     dailyPlans: data.dailyPlans.map((plan) =>
       plan.bookId === bookId
         ? {
@@ -484,6 +573,9 @@ export function deleteBook(data: AppData, bookId: string): AppData {
             updatedAt: new Date().toISOString(),
           }
         : plan,
+    ),
+    studyRecords: data.studyRecords.map((record) =>
+      record.bookId === bookId ? { ...record, bookId: null, updatedAt: new Date().toISOString() } : record,
     ),
   };
 }
@@ -592,6 +684,11 @@ export function deleteDailyPlan(data: AppData, planId: string): AppData {
   return {
     ...data,
     dailyPlans: data.dailyPlans.filter((plan) => plan.id !== planId),
+    studyRecords: data.studyRecords.map((record) =>
+      record.dailyPlanId === planId
+        ? { ...record, dailyPlanId: null, updatedAt: new Date().toISOString() }
+        : record,
+    ),
   };
 }
 
@@ -757,6 +854,148 @@ export function deleteRecurringPlan(data: AppData, planId: string): AppData {
     ...data,
     recurringPlans: data.recurringPlans.filter((plan) => plan.id !== planId),
     recurringPlanLogs: data.recurringPlanLogs.filter((log) => log.recurringPlanId !== planId),
+    studyRecords: data.studyRecords.map((record) =>
+      record.recurringPlanId === planId
+        ? { ...record, recurringPlanId: null, updatedAt: new Date().toISOString() }
+        : record,
+    ),
+  };
+}
+
+export function getStudyRecordsForDate(records: StudyRecord[], date: string): StudyRecord[] {
+  return records
+    .filter((record) => record.date === date)
+    .slice()
+    .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+}
+
+export function addStudyAssets(data: AppData, assets: StudyAsset[]): AppData {
+  return {
+    ...data,
+    studyAssets: [
+      ...assets.filter((asset) => !data.studyAssets.some((item) => item.id === asset.id)),
+      ...data.studyAssets,
+    ],
+  };
+}
+
+export function addStudyRecord(
+  data: AppData,
+  date: string,
+  title: string,
+  note: string,
+  bookId: string | null,
+  dailyPlanId: string | null,
+  recurringPlanId: string | null,
+  assetIds: string[],
+): MutationResult {
+  const trimmedTitle = title.trim();
+  const trimmedNote = note.trim();
+  const validAssetIds = assetIds.filter((assetId) =>
+    data.studyAssets.some((asset) => asset.id === assetId),
+  );
+
+  if (!date) {
+    return { ok: false, message: "请选择学习记录日期。" };
+  }
+
+  if (!trimmedTitle && !trimmedNote && validAssetIds.length === 0) {
+    return { ok: false, message: "请填写标题、备注或上传图片。" };
+  }
+
+  if (validAssetIds.length > 6) {
+    return { ok: false, message: "一条学习记录最多上传 6 张图片。" };
+  }
+
+  const now = new Date().toISOString();
+  const record: StudyRecord = {
+    id: createId("record"),
+    date,
+    title: trimmedTitle || "学习记录",
+    note: trimmedNote,
+    bookId: normalizePlanBookId(data, bookId),
+    dailyPlanId: data.dailyPlans.some((plan) => plan.id === dailyPlanId) ? dailyPlanId : null,
+    recurringPlanId: data.recurringPlans.some((plan) => plan.id === recurringPlanId)
+      ? recurringPlanId
+      : null,
+    assetIds: validAssetIds,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  return {
+    ok: true,
+    data: {
+      ...data,
+      studyRecords: [record, ...data.studyRecords],
+    },
+  };
+}
+
+export function updateStudyRecord(
+  data: AppData,
+  recordId: string,
+  title: string,
+  note: string,
+  bookId: string | null,
+  dailyPlanId: string | null,
+  recurringPlanId: string | null,
+): MutationResult {
+  const trimmedTitle = title.trim();
+  const trimmedNote = note.trim();
+  const record = data.studyRecords.find((item) => item.id === recordId);
+
+  if (!record) {
+    return { ok: false, message: "没有找到这条学习记录。" };
+  }
+
+  if (!trimmedTitle && !trimmedNote && record.assetIds.length === 0) {
+    return { ok: false, message: "请填写标题、备注或保留至少一张图片。" };
+  }
+
+  return {
+    ok: true,
+    data: {
+      ...data,
+      studyRecords: data.studyRecords.map((item) =>
+        item.id === recordId
+          ? {
+              ...item,
+              title: trimmedTitle || "学习记录",
+              note: trimmedNote,
+              bookId: normalizePlanBookId(data, bookId),
+              dailyPlanId: data.dailyPlans.some((plan) => plan.id === dailyPlanId)
+                ? dailyPlanId
+                : null,
+              recurringPlanId: data.recurringPlans.some((plan) => plan.id === recurringPlanId)
+                ? recurringPlanId
+                : null,
+              updatedAt: new Date().toISOString(),
+            }
+          : item,
+      ),
+    },
+  };
+}
+
+export function deleteStudyRecord(data: AppData, recordId: string): AppData {
+  const removedRecord = data.studyRecords.find((record) => record.id === recordId);
+  if (!removedRecord) {
+    return data;
+  }
+
+  const remainingAssetIds = new Set(
+    data.studyRecords
+      .filter((record) => record.id !== recordId)
+      .flatMap((record) => record.assetIds),
+  );
+
+  return {
+    ...data,
+    studyRecords: data.studyRecords.filter((record) => record.id !== recordId),
+    studyAssets: data.studyAssets.filter(
+      (asset) => !removedRecord.assetIds.includes(asset.id) || remainingAssetIds.has(asset.id),
+    ),
   };
 }
 

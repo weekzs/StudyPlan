@@ -14,6 +14,9 @@
 - 点击日期可以添加、勾选、编辑和删除日常计划。
 - 支持每日习惯模板，例如"背英语单词 100 个"，每天自动出现在日期详情里。
 - 首页底部提供复习便签，用来写整体调整计划、阶段安排和临时提醒。
+- 支持 `/records` 学习记录页，可上传学习图片、备注并关联书籍或计划。
+- 书籍/科目支持设置当前轮次截止日期，自动计算每天应该学习多少页。
+- 支持可刷新路由：`/records`、`/books`、`/books/:bookId`、`/calendar`、`/notes`、`/habits`。
 - 首页显示可配置的考研倒计时。
 - Docker 部署时数据保存到 Docker volume，不依赖浏览器 `localStorage` 作为正式存储。
 
@@ -29,17 +32,20 @@
 
 ## 数据存储
 
-应用数据格式是 JSON，当前版本为 v5，包含：
+应用数据格式是 JSON，当前版本为 v6，包含：
 
 - `books`：书籍/科目，含 `currentRound`（当前轮次）。
 - `entries`：阅读进度记录，含 `round`（属于第几轮）。
+- `roundGoals`：每本书当前/历史轮次的截止日期。
 - `examCountdown`：考研倒计时配置。
 - `dailyPlans`：日期日常计划。
 - `recurringPlans`：每日习惯模板。
 - `recurringPlanLogs`：每日习惯在具体日期的完成状态。
 - `notes`：首页复习便签。
+- `studyRecords`：学习记录，按日期关联书籍、计划和图片附件。
+- `studyAssets`：图片附件元数据；原图和缩略图保存在 `/data/uploads/`。
 
-Docker 部署时，服务端把数据写入容器内 `/data/study-plan-data.json`，并通过 Docker volume 持久化。旧版 v1/v2/v3/v4 数据会自动迁移到 v5（已有记录默认为第 1 轮）。
+Docker 部署时，服务端把 JSON 写入容器内 `/data/study-plan-data.json`，图片写入 `/data/uploads/`，并通过 Docker volume 持久化。旧版 v1-v5 数据会自动迁移到 v6（已有记录默认为第 1 轮）。
 
 普通重启或重新构建不会丢数据：
 

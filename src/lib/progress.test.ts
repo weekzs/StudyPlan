@@ -4,10 +4,13 @@ import {
   addBook,
   addDailyPlan,
   addRecurringPlan,
+  addStudyAssets,
   addStudyNote,
+  addStudyRecord,
   createEmptyData,
   deleteDailyPlan,
   deleteRecurringPlan,
+  deleteStudyRecord,
   deleteStudyNote,
   getActiveRecurringPlansForDate,
   getBookStats,
@@ -21,6 +24,7 @@ import {
   updateDailyPlan,
   updateRecurringPlan,
   updateStudyNote,
+  updateStudyRecord,
   upsertProgressEntry,
 } from "./progress";
 
@@ -88,6 +92,21 @@ describe("progress logic", () => {
     expect(entry.baselinePage).toBe(6);
     expect(stats.remainingPages).toBe(293);
     expect(stats.projectedDays).toBe(293);
+  });
+
+  it("calculates required daily pages from the current round deadline", () => {
+    const added = addBook(createEmptyData(), "英语阅读", 100, "英语", "2026-05-30");
+    expect(added.ok).toBe(true);
+    if (!added.ok) return;
+
+    let data = added.data;
+    data = save(data, "2026-05-27", 20);
+    const stats = getBookStats(data.books[0], data.entries, "2026-05-27", data.roundGoals);
+
+    expect(stats.roundDeadline).toBe("2026-05-30");
+    expect(stats.daysToDeadline).toBe(3);
+    expect(stats.dailyRequiredPages).toBe(27);
+    expect(stats.deadlineStatus).toBe("active");
   });
 
   it("rejects a page lower than the previous record", () => {
@@ -160,7 +179,7 @@ describe("progress logic", () => {
     expect(data.recurringPlans[0].title).toBe("背单词复盘");
     expect(data.recurringPlans[0].bookId).toBeNull();
 
-    data = toggleRecurringPlanActive(data, habit.id);
+    data = toggleRecurringPlanActive(data, habit.id, "2026-05-22");
     expect(getActiveRecurringPlansForDate(data.recurringPlans, "2026-05-22")).toHaveLength(0);
     expect(getRecurringPlanLog(data.recurringPlanLogs, habit.id, "2026-05-20")?.isDone).toBe(true);
   });
@@ -206,6 +225,54 @@ describe("progress logic", () => {
 
     data = deleteStudyNote(data, data.notes[0].id);
     expect(data.notes).toHaveLength(0);
+  });
+
+  it("adds, updates, and deletes study records with asset metadata", () => {
+    let data = seedBook(300);
+    const book = data.books[0];
+    data = addStudyAssets(data, [
+      {
+        id: "asset_1",
+        originalName: "打卡.png",
+        mimeType: "image/png",
+        size: 1024,
+        extension: "png",
+        originalPath: "uploads/2026-05/asset_1.png",
+        thumbPath: "uploads/2026-05/asset_1.thumb.jpg",
+        createdAt: "2026-05-20T00:00:00.000Z",
+      },
+    ]);
+
+    const added = addStudyRecord(
+      data,
+      "2026-05-20",
+      "英语单词打卡",
+      "完成 100 个",
+      book.id,
+      null,
+      null,
+      ["asset_1"],
+    );
+    expect(added.ok).toBe(true);
+    if (!added.ok) return;
+
+    data = added.data;
+    const record = data.studyRecords[0];
+    expect(record.assetIds).toEqual(["asset_1"]);
+    expect(record.bookId).toBe(book.id);
+    expect(data.studyAssets).toHaveLength(1);
+
+    const updated = updateStudyRecord(data, record.id, "单词复盘", "错词已整理", null, null, null);
+    expect(updated.ok).toBe(true);
+    if (!updated.ok) return;
+
+    data = updated.data;
+    expect(data.studyRecords[0].title).toBe("单词复盘");
+    expect(data.studyRecords[0].bookId).toBeNull();
+
+    data = deleteStudyRecord(data, record.id);
+    expect(data.studyRecords).toHaveLength(0);
+    expect(data.studyAssets).toHaveLength(0);
   });
 
   it("supports starting a new review round after completing the current one", () => {

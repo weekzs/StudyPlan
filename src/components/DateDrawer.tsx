@@ -1,6 +1,16 @@
-import { CheckCircle2, Edit3, Plus, Repeat2, Save, Trash2, X } from "lucide-react";
+import {
+  CheckCircle2,
+  Edit3,
+  Images,
+  Plus,
+  Repeat2,
+  Save,
+  Trash2,
+  X,
+} from "lucide-react";
 import { memo, useEffect, useState, type FormEvent } from "react";
 import type { AppData, Book, DailyPlan, ProgressEntry, RecurringPlan } from "../types";
+import { assetUrl } from "../lib/assets";
 import { formatShortDate } from "../lib/date";
 import {
   getActiveRecurringPlansForDate,
@@ -8,6 +18,7 @@ import {
   getBookStats,
   getPlansForDate,
   getRecurringPlanLog,
+  getStudyRecordsForDate,
 } from "../lib/progress";
 
 function formatEntrySummary(entry: ProgressEntry): string {
@@ -24,11 +35,14 @@ type Props = {
   dailyPlans: DailyPlan[];
   recurringPlans: RecurringPlan[];
   recurringPlanLogs: AppData["recurringPlanLogs"];
+  studyAssets: AppData["studyAssets"];
+  studyRecords: AppData["studyRecords"];
   today: string;
   onAddPlan: (date: string, title: string, bookId: string | null) => Promise<boolean>;
   onClose: () => void;
   onDeletePlan: (planId: string) => void;
   onOpenBook: (bookId: string) => void;
+  onOpenRecords: (date: string) => void;
   onTogglePlan: (planId: string) => void;
   onToggleRecurringPlan: (planId: string, date: string) => void;
   onUpdatePlan: (planId: string, title: string, bookId: string | null) => Promise<boolean>;
@@ -43,11 +57,14 @@ export const DateDrawer = memo(function DateDrawer({
   dailyPlans,
   recurringPlans,
   recurringPlanLogs,
+  studyAssets,
+  studyRecords,
   today,
   onAddPlan,
   onClose,
   onDeletePlan,
   onOpenBook,
+  onOpenRecords,
   onTogglePlan,
   onToggleRecurringPlan,
   onUpdatePlan,
@@ -59,6 +76,8 @@ export const DateDrawer = memo(function DateDrawer({
     (e) => e.date === date && bookIds.has(e.bookId) && e.dailyPages > 0,
   );
   const dayPlans = getPlansForDate(dailyPlans, date);
+  const dayStudyRecords = getStudyRecordsForDate(studyRecords, date).slice(0, 3);
+  const assetsById = new Map(studyAssets.map((asset) => [asset.id, asset]));
   const recurringDayPlans = getActiveRecurringPlansForDate(recurringPlans, date);
   const recurringDoneCount = recurringDayPlans.filter(
     (p) => getRecurringPlanLog(recurringPlanLogs, p.id, date)?.isDone,
@@ -395,6 +414,69 @@ export const DateDrawer = memo(function DateDrawer({
               </p>
             ) : null}
           </div>
+        </section>
+
+        {/* 学习证据 */}
+        <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-soft">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-950">学习证据</h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {dayStudyRecords.length > 0
+                  ? `最近 ${dayStudyRecords.length} 条图片/备注`
+                  : "这天还没有上传记录"}
+              </p>
+            </div>
+            <button
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+              onClick={() => onOpenRecords(date)}
+              type="button"
+            >
+              <Images className="h-3.5 w-3.5" />
+              去记录页
+            </button>
+          </div>
+          {dayStudyRecords.length > 0 ? (
+            <div className="mt-3 space-y-2">
+              {dayStudyRecords.map((record) => {
+                const firstAsset = record.assetIds
+                  .map((assetId) => assetsById.get(assetId))
+                  .find(Boolean);
+                return (
+                  <button
+                    className="flex w-full items-center gap-3 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2 text-left transition hover:border-blue-200 hover:bg-blue-50/40"
+                    key={record.id}
+                    onClick={() => onOpenRecords(date)}
+                    type="button"
+                  >
+                    {firstAsset ? (
+                      <img
+                        alt={firstAsset.originalName}
+                        className="h-12 w-12 shrink-0 rounded-md object-cover"
+                        src={assetUrl(firstAsset.id, "thumb")}
+                      />
+                    ) : (
+                      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-white text-slate-400">
+                        <Images className="h-5 w-5" />
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-semibold text-slate-900">
+                        {record.title}
+                      </span>
+                      <span className="mt-0.5 block truncate text-xs text-slate-500">
+                        {record.note || `${record.assetIds.length} 张图片`}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="mt-3 rounded-lg bg-slate-50 px-3 py-3 text-sm text-slate-500">
+              可以把今天的打卡图、笔记截图上传到学习记录页。
+            </p>
+          )}
         </section>
 
         {/* 预计完成 */}

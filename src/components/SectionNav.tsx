@@ -3,12 +3,12 @@ import {
   BookMarked,
   CalendarDays,
   History,
+  Images,
   Repeat2,
   TrendingUp,
 } from "lucide-react";
 import { memo } from "react";
-
-export type ViewId = "home" | "shelf" | "timeline" | "calendar" | "notes" | "habits";
+import { VIEW_PATHS, type ViewId } from "../lib/router";
 
 const TABS: {
   id: ViewId;
@@ -19,10 +19,17 @@ const TABS: {
 }[] = [
   {
     id: "home",
-    label: "学习记录",
+    label: "概览",
     icon: History,
-    description: "概览、热力图、每日记录",
+    description: "今日概览、热力图、提醒",
     hue: "slate",
+  },
+  {
+    id: "records",
+    label: "学习记录",
+    icon: Images,
+    description: "图片证据、记录流",
+    hue: "blue",
   },
   {
     id: "shelf",
@@ -81,7 +88,7 @@ const HOVER_HUES: Record<(typeof TABS)[number]["hue"], string> = {
 
 type Props = {
   active: ViewId;
-  onChange: (id: ViewId) => void;
+  onNavigate: (href: string) => void;
   reminderCount?: number;
   bookCount?: number;
   habitCount?: number;
@@ -89,7 +96,7 @@ type Props = {
 
 export const SectionNav = memo(function SectionNav({
   active,
-  onChange,
+  onNavigate,
   reminderCount = 0,
   bookCount = 0,
   habitCount = 0,
@@ -107,12 +114,16 @@ export const SectionNav = memo(function SectionNav({
               : tab.id === "habits" && habitCount > 0
                 ? { count: habitCount, urgent: false }
                 : null;
+        const href = VIEW_PATHS[tab.id];
 
         return (
-          <button
+          <a
             key={tab.id}
-            onClick={() => onChange(tab.id)}
-            type="button"
+            href={href}
+            onClick={(event) => {
+              event.preventDefault();
+              onNavigate(href);
+            }}
             aria-current={isActive ? "page" : undefined}
             className={`group inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition ${
               isActive ? ACTIVE_HUES[tab.hue] : `text-slate-600 ${HOVER_HUES[tab.hue]}`
@@ -134,9 +145,11 @@ export const SectionNav = memo(function SectionNav({
                 {badge.count}
               </span>
             ) : null}
-          </button>
+          </a>
         );
       })}
     </nav>
   );
 });
+
+export type { ViewId };

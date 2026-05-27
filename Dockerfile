@@ -17,10 +17,13 @@ ENV HOST=0.0.0.0
 ENV PORT=80
 ENV DATA_FILE=/data/study-plan-data.json
 
+COPY package*.json ./
+RUN npm ci --omit=dev
+
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/server ./server
 
-RUN mkdir -p /data \
+RUN mkdir -p /data/uploads \
   && addgroup -S studyplan \
   && adduser -S studyplan -G studyplan \
   && chown -R studyplan:studyplan /app /data

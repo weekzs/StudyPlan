@@ -1,6 +1,16 @@
-import { ArrowLeft, Edit3, RotateCcw, Save, Sparkles, Trash2 } from "lucide-react";
+import {
+  ArrowLeft,
+  CalendarClock,
+  Camera,
+  Edit3,
+  RotateCcw,
+  Save,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 import { memo, useEffect, useState, type FormEvent } from "react";
 import type { AppData, Book, BookStats, ProgressEntry } from "../types";
+import { assetUrl } from "../lib/assets";
 import { formatShortDate } from "../lib/date";
 import { getBookColor, getBookRoundEntries } from "../lib/progress";
 import { StatCard } from "./StatCard";
@@ -91,10 +101,17 @@ type Props = {
     page: number,
     manualDailyPages?: number | null,
   ) => Promise<boolean>;
-  onUpdateBook: (bookId: string, title: string, totalPages: number) => Promise<boolean>;
+  onUpdateBook: (
+    bookId: string,
+    title: string,
+    totalPages: number,
+    category?: string | null,
+    deadline?: string | null,
+  ) => Promise<boolean>;
   onDeleteBook: (bookId: string) => void;
   onDeleteProgress: (entryId: string) => void;
-  onStartNewRound: (bookId: string) => Promise<boolean>;
+  onStartNewRound: (bookId: string, deadline?: string | null) => Promise<boolean>;
+  onOpenRecords: (date?: string) => void;
 };
 
 export const BookDetailView = memo(function BookDetailView({
@@ -112,11 +129,21 @@ export const BookDetailView = memo(function BookDetailView({
   onDeleteBook,
   onDeleteProgress,
   onStartNewRound,
+  onOpenRecords,
 }: Props) {
   const color = getBookColor(book);
   const currentRoundEntries = getBookRoundEntries(data.entries, book.id, stats.currentRound)
     .slice()
     .reverse();
+  const assetsById = new Map(data.studyAssets.map((asset) => [asset.id, asset]));
+  const relatedRecords = data.studyRecords
+    .filter((record) => record.bookId === book.id)
+    .slice()
+    .sort((left, right) => {
+      if (left.date !== right.date) return right.date.localeCompare(left.date);
+      return right.createdAt.localeCompare(left.createdAt);
+    })
+    .slice(0, 6);
   const [draftDate, setDraftDate] = useState(today);
   const [draftPage, setDraftPage] = useState(String(stats.latestEntry?.page ?? 0));
   const [draftManualDailyPages, setDraftManualDailyPages] = useState("");
@@ -148,8 +175,24 @@ export const BookDetailView = memo(function BookDetailView({
     if (!window.confirm(`「${book.title}」开启第 ${book.currentRound + 1} 轮复习？\n本轮记录会保留，下一轮从 0 开始。`)) {
       return;
     }
-    await onStartNewRound(book.id);
+    const deadline = window.prompt(
+      "可选：为新一轮设置截止日期（格式 YYYY-MM-DD），留空则暂不设置。",
+      "",
+    );
+    if (deadline === null) return;
+    await onStartNewRound(book.id, deadline.trim() || null);
   }
+
+  const deadlineHint =
+    stats.deadlineStatus === "overdue"
+      ? `已逾期 ${Math.abs(stats.daysToDeadline ?? 0)} 天`
+      : stats.deadlineStatus === "due-today"
+        ? "今天需要完成剩余页数"
+        : stats.deadlineStatus === "active"
+          ? `还剩 ${stats.daysToDeadline} 天`
+          : stats.deadlineStatus === "complete"
+            ? "本轮已完成"
+            : "编辑书籍可设置";
 
   return (
     <div className="space-y-6">
@@ -232,7 +275,7 @@ export const BookDetailView = memo(function BookDetailView({
           </div>
         </div>
 
-        <div className="grid gap-3 p-5 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-3 p-5 sm:grid-cols-2 xl:grid-cols-5">
           <StatCard label="剩余页数" value={`${stats.remainingPages}`} hint="离本轮完成还差" />
           <StatCard
             label="今日新增"
@@ -248,6 +291,16 @@ export const BookDetailView = memo(function BookDetailView({
             label="完成日期"
             value={stats.completionDate ? formatShortDate(stats.completionDate) : "暂无"}
             hint={stats.completionKind === "actual" ? "实际完成" : "动态预测"}
+          />
+          <StatCard
+            label="每日应学"
+            value={stats.dailyRequiredPages !== null ? `${stats.dailyRequiredPages} 页` : "未设置"}
+            hint={
+              stats.roundDeadline
+                ? `${formatShortDate(stats.roundDeadline)} 截止 · ${deadlineHint}`
+                : deadlineHint
+            }
+            icon={<CalendarClock className="h-4 w-4" />}
           />
         </div>
       </section>
@@ -324,6 +377,73 @@ export const BookDetailView = memo(function BookDetailView({
             onEdit={useEntryForEdit}
             onDelete={onDeleteProgress}
           />
+
+          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-soft">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="font-semibold text-slate-950">学习证据</h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  上传图片或备注，保存在这本书的记录流里。
+                </p>
+              </div>
+              <button
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-950 px-3 py-2 text-xs font-semibold text-white transition hover:bg-slate-800"
+                onClick={() => onOpenRecords(today)}
+                type="button"
+              >
+                <Camera className="h-3.5 w-3.5" />
+                上传
+              </button>
+            </div>
+            {relatedRecords.length > 0 ? (
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                {relatedRecords.map((record) => {
+                  const firstAsset = record.assetIds
+                    .map((assetId) => assetsById.get(assetId))
+                    .find(Boolean);
+                  return (
+                    <button
+                      className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50 text-left transition hover:-translate-y-0.5 hover:border-blue-200 hover:bg-white"
+                      key={record.id}
+                      onClick={() => onOpenRecords(record.date)}
+                      type="button"
+                    >
+                      <div className="aspect-[4/3] bg-white">
+                        {firstAsset ? (
+                          <img
+                            alt={firstAsset.originalName}
+                            className="h-full w-full object-cover"
+                            src={assetUrl(firstAsset.id, "thumb")}
+                          />
+                        ) : (
+                          <div className="flex h-full items-center justify-center text-slate-300">
+                            <Camera className="h-6 w-6" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="p-2">
+                        <div className="truncate text-xs font-bold text-slate-900">
+                          {record.title}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">
+                          {formatShortDate(record.date)}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <button
+                className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-slate-200 bg-slate-50 px-3 py-5 text-sm text-slate-500 transition hover:border-blue-200 hover:bg-blue-50/40 hover:text-blue-700"
+                onClick={() => onOpenRecords(today)}
+                type="button"
+              >
+                <Camera className="h-4 w-4" />
+                还没有图片记录，去上传今天的学习证据
+              </button>
+            )}
+          </section>
 
           <RoundsHistory rounds={stats.rounds} color={color} totalPages={book.totalPages} />
         </section>

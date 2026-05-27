@@ -3,6 +3,7 @@ import {
   BellRing,
   BookMarked,
   BookOpen,
+  Camera,
   CalendarCheck2,
   CalendarDays,
   CheckCircle2,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 import { memo, useMemo, useState } from "react";
 import type { AppData, ExamCountdown, ProgressEntry } from "../types";
+import { assetUrl } from "../lib/assets";
 import { addDays, daysUntil, formatShortDate, todayString } from "../lib/date";
 import { getBookColor, getStudyDays, getStudySummary } from "../lib/progress";
 import { ExamCountdownCard } from "./ExamCountdownCard";
@@ -25,6 +27,7 @@ type Props = {
   onSelectBook: (bookId: string) => void;
   onOpenExamSettings: () => void;
   onOpenToday: () => void;
+  onGoRecords: (date?: string) => void;
   onGoShelf: () => void;
   onGoTimeline: () => void;
   onGoCalendar: () => void;
@@ -280,6 +283,7 @@ export const HomeView = memo(function HomeView({
   onSelectBook,
   onOpenExamSettings,
   onOpenToday,
+  onGoRecords,
   onGoShelf,
   onGoTimeline,
   onGoCalendar,
@@ -292,6 +296,21 @@ export const HomeView = memo(function HomeView({
   const booksById = useMemo(
     () => new Map(data.books.map((b) => [b.id, b])),
     [data.books],
+  );
+  const assetsById = useMemo(
+    () => new Map(data.studyAssets.map((asset) => [asset.id, asset])),
+    [data.studyAssets],
+  );
+  const recentRecords = useMemo(
+    () =>
+      data.studyRecords
+        .slice()
+        .sort((left, right) => {
+          if (left.date !== right.date) return right.date.localeCompare(left.date);
+          return right.createdAt.localeCompare(left.createdAt);
+        })
+        .slice(0, 4),
+    [data.studyRecords],
   );
 
   const groupedByMonth = useMemo(() => {
@@ -338,6 +357,13 @@ export const HomeView = memo(function HomeView({
             title="今天的计划"
             desc="阅读、计划、习惯"
             onClick={onOpenToday}
+          />
+          <QuickAction
+            accent="cyan"
+            icon={<Camera className="h-4 w-4" />}
+            title="学习证据"
+            desc={`${data.studyRecords.length} 条图片 / 备注`}
+            onClick={() => onGoRecords(today)}
           />
           <QuickAction
             accent="emerald"
@@ -409,6 +435,74 @@ export const HomeView = memo(function HomeView({
           hint={`最长 ${summary.longestStreak} 天 · ${summary.totalRoundsCompleted} 轮`}
         />
       </div>
+
+      {recentRecords.length > 0 ? (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-soft">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-950">最近学习证据</h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                图片、备注和关联书籍会单独沉淀在学习记录页。
+              </p>
+            </div>
+            <button
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:-translate-y-0.5 hover:bg-slate-50"
+              onClick={() => onGoRecords()}
+              type="button"
+            >
+              查看全部
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+            {recentRecords.map((record) => {
+              const linkedBook = record.bookId ? booksById.get(record.bookId) ?? null : null;
+              const color = linkedBook ? getBookColor(linkedBook) : null;
+              const firstAsset = record.assetIds
+                .map((assetId) => assetsById.get(assetId))
+                .find(Boolean);
+              return (
+                <button
+                  className="group overflow-hidden rounded-xl border border-slate-200 bg-slate-50/60 text-left transition hover:-translate-y-0.5 hover:border-blue-200 hover:bg-white hover:shadow-soft"
+                  key={record.id}
+                  onClick={() => onGoRecords(record.date)}
+                  type="button"
+                >
+                  <div className="aspect-[16/9] bg-white">
+                    {firstAsset ? (
+                      <img
+                        alt={firstAsset.originalName}
+                        className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                        src={assetUrl(firstAsset.id, "thumb")}
+                      />
+                    ) : (
+                      <div className="flex h-full items-center justify-center text-slate-300">
+                        <Camera className="h-7 w-7" />
+                      </div>
+                    )}
+                  </div>
+                  <div className="p-3">
+                    <div className="truncate text-sm font-bold text-slate-950">{record.title}</div>
+                    <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
+                      <span>{formatShortDate(record.date)}</span>
+                      {linkedBook && color ? (
+                        <>
+                          <span className="text-slate-300">·</span>
+                          <span
+                            className="h-1.5 w-1.5 rounded-full"
+                            style={{ backgroundColor: color.solid }}
+                          />
+                          <span className="truncate">{linkedBook.title}</span>
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
 
       {/* 热力图 */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-soft">

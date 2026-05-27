@@ -1,9 +1,11 @@
 import { BookOpen, CalendarDays, Save } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { daysUntil, formatShortDate } from "./lib/date";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { daysUntil, formatShortDate, monthString } from "./lib/date";
+import { buildBookHref, buildHref, parseRoute, withQuery } from "./lib/router";
 import { useAppData } from "./hooks/useAppData";
 import { useDeferredUnmount } from "./hooks/useDeferredUnmount";
 import { HomeView } from "./components/HomeView";
+import { RecordsView } from "./components/RecordsView";
 import { ShelfView } from "./components/ShelfView";
 import { TimelineView } from "./components/TimelineView";
 import { CalendarView } from "./components/CalendarView";
@@ -14,7 +16,7 @@ import { DateDrawer } from "./components/DateDrawer";
 import { BookEditModal } from "./components/BookEditModal";
 import { ExamSettingsModal } from "./components/ExamSettingsModal";
 import { BackToTop } from "./components/BackToTop";
-import { SectionNav, type ViewId } from "./components/SectionNav";
+import { SectionNav } from "./components/SectionNav";
 
 function StorageState({ error, onRetry }: { error: string | null; onRetry: () => void }) {
   return (
@@ -47,9 +49,6 @@ function StorageState({ error, onRetry }: { error: string | null; onRetry: () =>
   );
 }
 
-const VIEW_STORAGE_KEY = "studyplan.view";
-const VALID_VIEWS: ViewId[] = ["home", "shelf", "timeline", "calendar", "notes", "habits"];
-
 export default function App() {
   const {
     today,
@@ -58,6 +57,7 @@ export default function App() {
     storageError,
     isSaving,
     visibleMonth,
+    selectedBookId,
     selectedDate,
     isExamSettingsOpen,
     notice,
@@ -79,6 +79,9 @@ export default function App() {
     handleSaveProgress,
     handleDeleteProgress,
     handleStartNewRound,
+    handleAddStudyRecord,
+    handleUpdateStudyRecord,
+    handleDeleteStudyRecord,
     handleAddDailyPlan,
     handleUpdateDailyPlan,
     handleToggleDailyPlan,
@@ -109,6 +112,66 @@ export default function App() {
     [data.recurringPlans],
   );
 
+  const [route, setRoute] = useState(() => parseRoute());
+  const currentRouteKey = route.bookId ? `book:${route.bookId}` : route.view;
+
+  const navigate = useCallback(
+    (href: string, options: { replace?: boolean; scroll?: boolean } = {}) => {
+      const currentHref = `${window.location.pathname}${window.location.search}`;
+      if (href === currentHref) {
+        if (options.scroll !== false) window.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
+
+      if (options.replace) {
+        window.history.replaceState(null, "", href);
+      } else {
+        window.history.pushState(null, "", href);
+      }
+      setRoute(parseRoute());
+      if (options.scroll !== false) {
+        setTimeout(() => window.scrollTo({ top: 0, behavior: "smooth" }), 0);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const handler = () => setRoute(parseRoute());
+    window.addEventListener("popstate", handler);
+    return () => window.removeEventListener("popstate", handler);
+  }, []);
+
+  useEffect(() => {
+    if (route.month && route.month !== visibleMonth) {
+      setVisibleMonth(route.month);
+    }
+
+    if (route.bookId && data.books.some((book) => book.id === route.bookId)) {
+      if (route.bookId !== selectedBookId) {
+        openBookDetail(route.bookId);
+      }
+    } else if (!route.bookId && selectedBookId) {
+      openBookDetail("");
+    } else if (route.bookId && isDataLoaded && selectedBookId) {
+      openBookDetail("");
+    }
+
+    setSelectedDate(route.view === "records" ? null : route.date);
+  }, [
+    openBookDetail,
+    data.books,
+    isDataLoaded,
+    route.bookId,
+    route.date,
+    route.month,
+    route.view,
+    selectedBookId,
+    setSelectedDate,
+    setVisibleMonth,
+    visibleMonth,
+  ]);
+
   // 已存在的分类列表（去重 + 排序），传给添加 / 编辑面板做自动补全
   const existingCategories = useMemo(() => {
     const set = new Set<string>();
@@ -118,40 +181,50 @@ export default function App() {
     return Array.from(set).sort((a, b) => a.localeCompare(b, "zh"));
   }, [data.books]);
 
-  // 主视图：home / shelf / calendar / notes / habits。持久化到 localStorage。
-  const [view, setView] = useState<ViewId>(() => {
-    if (typeof window === "undefined") return "home";
-    const v = window.localStorage.getItem(VIEW_STORAGE_KEY);
-    if (v && VALID_VIEWS.includes(v as ViewId)) return v as ViewId;
-    return "home";
-  });
-
-  useEffect(() => {
-    window.localStorage.setItem(VIEW_STORAGE_KEY, view);
-  }, [view]);
-
   // 页面切换动画：用 key 触发 fade-in
   const [transitionKey, setTransitionKey] = useState(0);
-  const previousView = useRef(view);
+  const previousView = useRef(currentRouteKey);
   useEffect(() => {
-    if (previousView.current !== view) {
-      previousView.current = view;
+    if (previousView.current !== currentRouteKey) {
+      previousView.current = currentRouteKey;
       setTransitionKey((k) => k + 1);
     }
-  }, [view]);
+  }, [currentRouteKey]);
 
-  function changeView(next: ViewId) {
-    if (next === view) {
-      window.scrollTo({ top: 0, behavior: "smooth" });
-      return;
+  function openDate(date: string) {
+    const updates = route.view === "calendar" || route.bookId ? { date, month: monthString(date) } : { date };
+    navigate(withQuery(route, updates), { scroll: false });
+  }
+
+  function closeDateDrawer() {
+    navigate(withQuery(route, { date: null }), { replace: true, scroll: false });
+  }
+
+  function changeVisibleMonth(month: string) {
+    setVisibleMonth(month);
+    if (route.view === "calendar" || route.bookId) {
+      navigate(withQuery(route, { month }), { replace: true, scroll: false });
     }
-    setView(next);
-    setTimeout(() => window.scrollTo({ top: 0, behavior: "smooth" }), 0);
+  }
+
+  function openEditor(bookId: string) {
+    if (route.date) {
+      navigate(withQuery(route, { date: null }), { replace: true, scroll: false });
+    }
+    openBookEditor(bookId);
+  }
+
+  function openExamSettings() {
+    if (route.date) {
+      navigate(withQuery(route, { date: null }), { replace: true, scroll: false });
+    }
+    setIsExamSettingsOpen(true);
   }
 
   // 抽屉/弹窗延迟卸载
   const drawer = useDeferredUnmount(selectedDate, 220);
   const editingBookDeferred = useDeferredUnmount(editingBook, 220);
+  const editingBookForModal = editingBookDeferred.shouldRender;
   const examSettingsDeferred = useDeferredUnmount(
     isExamSettingsOpen ? "open" : null,
     220,
@@ -163,13 +236,13 @@ export default function App() {
     <div className="min-h-screen">
       <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/95 shadow-sm backdrop-blur-lg">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
-          <button
+          <a
+            href="/"
             className="flex items-center gap-2.5 text-left transition hover:opacity-80"
-            onClick={() => {
-              openBookDetail("");
-              setView("home");
+            onClick={(event) => {
+              event.preventDefault();
+              navigate("/");
             }}
-            type="button"
             title="返回首页"
           >
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-700 text-white shadow-glow">
@@ -178,25 +251,28 @@ export default function App() {
             <span className="text-base font-bold tracking-tight text-slate-950 sm:text-lg">
               读书进度计划
             </span>
-          </button>
+          </a>
 
-          <button
+          <a
+            href={buildHref("records", { date: today })}
             className="hidden items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 transition hover:border-blue-300 hover:bg-blue-50/60 hover:text-blue-700 sm:flex"
-            onClick={() => setSelectedDate(today)}
-            type="button"
+            onClick={(event) => {
+              event.preventDefault();
+              navigate(buildHref("records", { date: today }));
+            }}
             title="查看今天的计划与记录"
           >
             <CalendarDays className="h-4 w-4 text-blue-600" />
             <span className="font-semibold">今天</span>
             <span className="text-slate-500">{formatShortDate(today)}</span>
-          </button>
+          </a>
         </div>
 
         {showTabs ? (
           <div className="mx-auto max-w-7xl border-t border-slate-100 px-4 sm:px-6">
             <SectionNav
-              active={view}
-              onChange={changeView}
+              active={route.view}
+              onNavigate={navigate}
               reminderCount={reminderCount}
               bookCount={data.books.length}
               habitCount={habitCount}
@@ -216,65 +292,85 @@ export default function App() {
             today={today}
             visibleMonth={visibleMonth}
             selectedDate={selectedDate}
-            onBack={() => openBookDetail("")}
-            onMonthChange={setVisibleMonth}
-            onDateSelect={setSelectedDate}
-            onEditBook={openBookEditor}
+            onBack={() => navigate(buildHref("shelf"))}
+            onMonthChange={changeVisibleMonth}
+            onDateSelect={(date) =>
+              navigate(buildBookHref(selectedBook.id, { date, month: monthString(date) }), {
+                scroll: false,
+              })
+            }
+            onEditBook={openEditor}
             onSaveProgress={handleSaveProgress}
             onUpdateBook={handleUpdateBook}
             onDeleteBook={handleDeleteBook}
             onDeleteProgress={handleDeleteProgress}
             onStartNewRound={handleStartNewRound}
+            onOpenRecords={(date) =>
+              navigate(buildHref("records", { date, bookId: selectedBook.id }))
+            }
           />
         ) : (
           <div key={transitionKey} className="page-fade-in">
-            {view === "home" ? (
+            {route.view === "home" ? (
               <HomeView
                 data={data}
                 examCountdown={data.examCountdown}
                 today={today}
-                onSelectBook={openBookDetail}
-                onOpenExamSettings={() => {
-                  setSelectedDate(null);
-                  setIsExamSettingsOpen(true);
-                }}
-                onOpenToday={() => setSelectedDate(today)}
-                onGoShelf={() => changeView("shelf")}
-                onGoTimeline={() => changeView("timeline")}
-                onGoCalendar={() => changeView("calendar")}
-                onGoNotes={() => changeView("notes")}
-                onGoHabits={() => changeView("habits")}
+                onSelectBook={(bookId) => navigate(buildBookHref(bookId))}
+                onOpenExamSettings={openExamSettings}
+                onOpenToday={() => openDate(today)}
+                onGoRecords={(date) => navigate(buildHref("records", { date }))}
+                onGoShelf={() => navigate(buildHref("shelf"))}
+                onGoTimeline={() => navigate(buildHref("timeline"))}
+                onGoCalendar={() => navigate(buildHref("calendar", { month: visibleMonth }))}
+                onGoNotes={() => navigate(buildHref("notes"))}
+                onGoHabits={() => navigate(buildHref("habits"))}
               />
-            ) : view === "shelf" ? (
+            ) : route.view === "records" ? (
+              <RecordsView
+                data={data}
+                today={today}
+                initialDate={route.date}
+                initialBookId={route.filterBookId}
+                onAddStudyRecord={handleAddStudyRecord}
+                onUpdateStudyRecord={handleUpdateStudyRecord}
+                onDeleteStudyRecord={handleDeleteStudyRecord}
+                onNavigate={navigate}
+              />
+            ) : route.view === "shelf" ? (
               <ShelfView
                 data={data}
                 stats={bookStats}
                 onAddBook={handleAddBook}
-                onSelectBook={openBookDetail}
-                onEditBook={openBookEditor}
-                onGoTimeline={() => changeView("timeline")}
-                onGoCalendar={() => changeView("calendar")}
+                onSelectBook={(bookId) => navigate(buildBookHref(bookId))}
+                onEditBook={openEditor}
+                onGoTimeline={() => navigate(buildHref("timeline"))}
+                onGoCalendar={() => navigate(buildHref("calendar", { month: visibleMonth }))}
               />
-            ) : view === "timeline" ? (
+            ) : route.view === "timeline" ? (
               <TimelineView
                 stats={bookStats}
                 today={today}
                 examCountdown={data.examCountdown}
-                onSelectBook={openBookDetail}
-                onGoShelf={() => changeView("shelf")}
+                onSelectBook={(bookId) => navigate(buildBookHref(bookId))}
+                onGoShelf={() => navigate(buildHref("shelf"))}
               />
-            ) : view === "calendar" ? (
+            ) : route.view === "calendar" ? (
               <CalendarView
                 data={data}
                 stats={bookStats}
                 today={today}
                 visibleMonth={visibleMonth}
                 selectedDate={selectedDate}
-                onMonthChange={setVisibleMonth}
-                onDateSelect={setSelectedDate}
-                onSelectBook={openBookDetail}
+                onMonthChange={changeVisibleMonth}
+                onDateSelect={(date) =>
+                  navigate(buildHref("calendar", { date, month: monthString(date) }), {
+                    scroll: false,
+                  })
+                }
+                onSelectBook={(bookId) => navigate(buildBookHref(bookId))}
               />
-            ) : view === "notes" ? (
+            ) : route.view === "notes" ? (
               <NotesView
                 data={data}
                 onAddNote={handleAddStudyNote}
@@ -316,25 +412,34 @@ export default function App() {
           dailyPlans={data.dailyPlans}
           recurringPlans={data.recurringPlans}
           recurringPlanLogs={data.recurringPlanLogs}
+          studyAssets={data.studyAssets}
+          studyRecords={data.studyRecords}
           today={today}
           onAddPlan={handleAddDailyPlan}
-          onClose={() => setSelectedDate(null)}
+          onClose={closeDateDrawer}
           onDeletePlan={handleDeleteDailyPlan}
           onOpenBook={(bookId) => {
-            setSelectedDate(null);
-            openBookDetail(bookId);
+            navigate(buildBookHref(bookId));
           }}
+          onOpenRecords={(date) => navigate(buildHref("records", { date }))}
           onTogglePlan={handleToggleDailyPlan}
           onToggleRecurringPlan={handleToggleRecurringPlanForDate}
           onUpdatePlan={handleUpdateDailyPlan}
         />
       ) : null}
 
-      {isDataLoaded && editingBookDeferred.shouldRender ? (
+      {isDataLoaded && editingBookForModal ? (
         <BookEditModal
-          book={editingBookDeferred.shouldRender}
+          book={editingBookForModal}
           isClosing={editingBookDeferred.isClosing}
           entries={data.entries}
+          roundDeadline={
+            data.roundGoals.find(
+              (goal) =>
+                goal.bookId === editingBookForModal.id &&
+                goal.round === editingBookForModal.currentRound,
+            )?.deadline ?? null
+          }
           existingCategories={existingCategories}
           onClose={closeBookEditor}
           onSave={handleUpdateBook}

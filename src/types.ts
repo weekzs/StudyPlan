@@ -79,8 +79,41 @@ export type StudyNote = {
   updatedAt: string;
 };
 
+export type RoundGoal = {
+  id: string;
+  bookId: string;
+  round: number;
+  deadline: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type StudyAsset = {
+  id: string;
+  originalName: string;
+  mimeType: string;
+  size: number;
+  extension: "jpg" | "png" | "webp";
+  originalPath: string;
+  thumbPath: string;
+  createdAt: string;
+};
+
+export type StudyRecord = {
+  id: string;
+  date: string;
+  title: string;
+  note: string;
+  bookId: string | null;
+  dailyPlanId: string | null;
+  recurringPlanId: string | null;
+  assetIds: string[];
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type AppData = {
-  version: 5;
+  version: 6;
   books: Book[];
   entries: ProgressEntry[];
   examCountdown: ExamCountdown;
@@ -88,6 +121,9 @@ export type AppData = {
   recurringPlans: RecurringPlan[];
   recurringPlanLogs: RecurringPlanLog[];
   notes: StudyNote[];
+  roundGoals: RoundGoal[];
+  studyAssets: StudyAsset[];
+  studyRecords: StudyRecord[];
 };
 
 export type BookStats = {
@@ -109,6 +145,10 @@ export type BookStats = {
   completedRounds: number;
   /** 历次复习汇总：每轮的开始日、结束日、总天数。已完成 + 进行中。 */
   rounds: BookRound[];
+  roundDeadline: string | null;
+  daysToDeadline: number | null;
+  dailyRequiredPages: number | null;
+  deadlineStatus: "none" | "active" | "due-today" | "overdue" | "complete";
 };
 
 export type BookRound = {

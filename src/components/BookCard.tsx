@@ -1,4 +1,4 @@
-import { CheckCircle2, Edit3, Repeat2 } from "lucide-react";
+import { CalendarClock, CheckCircle2, Edit3, Repeat2 } from "lucide-react";
 import { memo } from "react";
 import type { BookStats } from "../types";
 import { formatShortDate } from "../lib/date";
@@ -30,6 +30,15 @@ export const BookCard = memo(function BookCard({ stats, onEdit, onOpen }: Props)
   const showRoundBadge = stats.currentRound > 1 || stats.completedRounds > 0;
   // 没有任何记录时不显示 mini metrics（避免每张卡都是 "0 / 全部 / 暂无" 的噪音）
   const hasAnyRecord = stats.latestEntry !== null;
+  const deadlineText = stats.roundDeadline
+    ? stats.deadlineStatus === "complete"
+      ? `本轮已完成 · 截止 ${formatShortDate(stats.roundDeadline)}`
+      : stats.deadlineStatus === "overdue"
+        ? `逾期 ${Math.abs(stats.daysToDeadline ?? 0)} 天 · 今日需补 ${stats.remainingPages} 页`
+        : stats.deadlineStatus === "due-today"
+          ? `今天截止 · 需完成剩余 ${stats.remainingPages} 页`
+          : `${formatShortDate(stats.roundDeadline)} 前 · 每天约 ${stats.dailyRequiredPages ?? 0} 页`
+    : null;
 
   return (
     <article className="float-card group relative overflow-hidden rounded-xl border border-slate-200/80 bg-white px-4 py-3.5 shadow-soft transition hover:border-slate-300">
@@ -93,6 +102,18 @@ export const BookCard = memo(function BookCard({ stats, onEdit, onOpen }: Props)
             <span className="tabular-nums">{stats.book.totalPages}</span>
             <span className="ml-1">页 · {completionText}</span>
           </div>
+          {deadlineText ? (
+            <div
+              className={`mt-1.5 inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold ${
+                stats.deadlineStatus === "overdue" || stats.deadlineStatus === "due-today"
+                  ? "bg-amber-50 text-amber-700"
+                  : "bg-slate-100 text-slate-600"
+              }`}
+            >
+              <CalendarClock className="h-3 w-3" />
+              {deadlineText}
+            </div>
+          ) : null}
           <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-100">
             <div
               className="progress-shimmer relative h-full rounded-full transition-all duration-700 ease-out"

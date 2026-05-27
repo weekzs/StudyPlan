@@ -2,7 +2,7 @@
 
 这个项目可以完整打包进 Docker：浏览器只负责打开页面，正式数据由容器内的 Node 服务写入 Docker volume。
 
-数据 JSON 当前为 v4，包含书籍/科目、阅读记录、日期计划、每日习惯、每日习惯完成日志、复习便签和考研倒计时。升级镜像时会自动补齐新字段，不会因为新增功能丢掉已有进度。
+数据 JSON 当前为 v6，包含书籍/科目、阅读记录、轮次截止日期、日期计划、每日习惯、每日习惯完成日志、复习便签、学习图片记录和考研倒计时。升级镜像时会自动补齐新字段，不会因为新增功能丢掉已有进度。
 
 ## 启动
 
@@ -38,7 +38,10 @@ volumes:
 
 ```text
 /data/study-plan-data.json
+/data/uploads/
 ```
+
+JSON 只保存结构化数据和图片路径；学习记录上传的原图、缩略图会保存在 `/data/uploads/YYYY-MM/`。
 
 所以：
 
@@ -66,18 +69,24 @@ docker volume inspect plan_study-plan-data
 
 ## 备份数据
 
-把 volume 里的 JSON 复制出来：
+把 volume 里的 JSON 和图片目录一起打包出来：
 
 ```bash
-docker compose exec study-plan cat /data/study-plan-data.json > study-plan-data.backup.json
+docker compose exec study-plan tar -C /data -czf - study-plan-data.json uploads > study-plan-backup.tar.gz
 ```
 
-恢复时可以先停服务，再把备份写回容器：
+恢复时可以先启动容器，再把备份解回 `/data`：
 
 ```bash
 docker compose up -d
-docker compose exec -T study-plan sh -c 'cat > /data/study-plan-data.json' < study-plan-data.backup.json
+docker compose exec -T study-plan tar -C /data -xzf - < study-plan-backup.tar.gz
 docker compose restart study-plan
+```
+
+如果你只想备份 JSON（不包含图片），可以使用：
+
+```bash
+docker compose exec study-plan cat /data/study-plan-data.json > study-plan-data.backup.json
 ```
 
 ## 想让数据文件出现在项目目录
@@ -93,6 +102,7 @@ volumes:
 
 ```text
 ./data/study-plan-data.json
+./data/uploads/
 ```
 
 这种方式更方便手动查看和备份，但要注意不要把 `data/` 提交到 Git。

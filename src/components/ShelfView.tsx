@@ -54,7 +54,12 @@ function sortStats(list: BookStats[]): BookStats[] {
 type Props = {
   data: AppData;
   stats: BookStats[];
-  onAddBook: (title: string, totalPages: number, category?: string | null) => Promise<boolean>;
+  onAddBook: (
+    title: string,
+    totalPages: number,
+    category?: string | null,
+    deadline?: string | null,
+  ) => Promise<boolean>;
   onSelectBook: (bookId: string) => void;
   onEditBook: (bookId: string) => void;
   onGoTimeline: () => void;

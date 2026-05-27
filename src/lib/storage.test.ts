@@ -10,7 +10,7 @@ describe("storage API", () => {
     vi.unstubAllGlobals();
   });
 
-  it("migrates v1 data to v4 with empty plans, habits, notes, and auto entries", () => {
+  it("migrates v1 data to v6 with empty plans, habits, notes, records, and auto entries", () => {
     const data = normalizeData({
       version: 1,
       books: [
@@ -41,11 +41,14 @@ describe("storage API", () => {
       },
     });
 
-    expect(data?.version).toBe(5);
+    expect(data?.version).toBe(6);
     expect(data?.dailyPlans).toEqual([]);
     expect(data?.recurringPlans).toEqual([]);
     expect(data?.recurringPlanLogs).toEqual([]);
     expect(data?.notes).toEqual([]);
+    expect(data?.roundGoals).toEqual([]);
+    expect(data?.studyAssets).toEqual([]);
+    expect(data?.studyRecords).toEqual([]);
     expect(data?.entries[0].dailyPagesMode).toBe("auto");
     expect(data?.examCountdown.title).toBe("我的考研");
   });
@@ -70,7 +73,7 @@ describe("storage API", () => {
 
     const data = await loadData();
 
-    expect(data.version).toBe(5);
+    expect(data.version).toBe(6);
     expect(fetch).toHaveBeenCalledWith("/api/data", {
       headers: { Accept: "application/json" },
     });
@@ -79,18 +82,21 @@ describe("storage API", () => {
   it("saves data to the Docker API endpoint", async () => {
     mockFetch((_input, init) => {
       expect(init?.method).toBe("PUT");
-      expect(init?.body).toContain('"version":5');
+      expect(init?.body).toContain('"version":6');
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     });
 
     await saveData({
-      version: 5,
+      version: 6,
       books: [],
       entries: [],
       dailyPlans: [],
       recurringPlans: [],
       recurringPlanLogs: [],
       notes: [],
+      roundGoals: [],
+      studyAssets: [],
+      studyRecords: [],
       examCountdown: {
         title: "2027 考研初试",
         targetDate: "2026-12-19",

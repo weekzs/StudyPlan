@@ -4,7 +4,10 @@ import type {
   ProgressEntry,
   RecurringPlan,
   RecurringPlanLog,
+  RoundGoal,
+  StudyAsset,
   StudyNote,
+  StudyRecord,
 } from "../types";
 import { createDefaultExamCountdown, createEmptyData } from "./progress";
 
@@ -22,6 +25,9 @@ type StoredData = {
   recurringPlans?: Partial<RecurringPlan>[];
   recurringPlanLogs?: Partial<RecurringPlanLog>[];
   notes?: Partial<StudyNote>[];
+  roundGoals?: Partial<RoundGoal>[];
+  studyAssets?: Partial<StudyAsset>[];
+  studyRecords?: Partial<StudyRecord>[];
 };
 
 function normalizeBook(book: StoredBook): Book {
@@ -129,6 +135,72 @@ function normalizeStudyNote(note: Partial<StudyNote>): StudyNote | null {
   };
 }
 
+function normalizeRoundGoal(goal: Partial<RoundGoal>): RoundGoal | null {
+  if (!goal.id || !goal.bookId || !goal.deadline) {
+    return null;
+  }
+
+  const createdAt = goal.createdAt ?? new Date().toISOString();
+
+  return {
+    id: String(goal.id),
+    bookId: String(goal.bookId),
+    round:
+      typeof goal.round === "number" && goal.round >= 1 ? Math.floor(goal.round) : 1,
+    deadline: String(goal.deadline),
+    createdAt,
+    updatedAt: goal.updatedAt ?? createdAt,
+  };
+}
+
+function normalizeStudyAsset(asset: Partial<StudyAsset>): StudyAsset | null {
+  if (!asset.id || !asset.originalPath || !asset.thumbPath) {
+    return null;
+  }
+
+  const mimeType = typeof asset.mimeType === "string" ? asset.mimeType : "image/jpeg";
+  const extension =
+    asset.extension === "png" || asset.extension === "webp" || asset.extension === "jpg"
+      ? asset.extension
+      : mimeType === "image/png"
+        ? "png"
+        : mimeType === "image/webp"
+          ? "webp"
+          : "jpg";
+
+  return {
+    id: String(asset.id),
+    originalName: String(asset.originalName ?? "学习记录图片"),
+    mimeType,
+    size: Number.isFinite(asset.size) ? Number(asset.size) : 0,
+    extension,
+    originalPath: String(asset.originalPath),
+    thumbPath: String(asset.thumbPath),
+    createdAt: asset.createdAt ?? new Date().toISOString(),
+  };
+}
+
+function normalizeStudyRecord(record: Partial<StudyRecord>): StudyRecord | null {
+  if (!record.id || !record.date) {
+    return null;
+  }
+
+  const createdAt = record.createdAt ?? new Date().toISOString();
+
+  return {
+    id: String(record.id),
+    date: String(record.date),
+    title: String(record.title ?? "学习记录"),
+    note: String(record.note ?? ""),
+    bookId: record.bookId ? String(record.bookId) : null,
+    dailyPlanId: record.dailyPlanId ? String(record.dailyPlanId) : null,
+    recurringPlanId: record.recurringPlanId ? String(record.recurringPlanId) : null,
+    assetIds: Array.isArray(record.assetIds) ? record.assetIds.map(String).slice(0, 6) : [],
+    createdAt,
+    updatedAt: record.updatedAt ?? createdAt,
+  };
+}
+
 export function normalizeData(rawData: StoredData): AppData | null {
   if (!Array.isArray(rawData.books) || !Array.isArray(rawData.entries)) {
     return null;
@@ -153,7 +225,7 @@ export function normalizeData(rawData: StoredData): AppData | null {
   });
 
   return {
-    version: 5,
+    version: 6,
     books: migratedBooks,
     entries,
     examCountdown: rawData.examCountdown ?? createDefaultExamCountdown(),
@@ -170,6 +242,21 @@ export function normalizeData(rawData: StoredData): AppData | null {
       : [],
     notes: Array.isArray(rawData.notes)
       ? rawData.notes.map(normalizeStudyNote).filter((note): note is StudyNote => note !== null)
+      : [],
+    roundGoals: Array.isArray(rawData.roundGoals)
+      ? rawData.roundGoals
+          .map(normalizeRoundGoal)
+          .filter((goal): goal is RoundGoal => goal !== null)
+      : [],
+    studyAssets: Array.isArray(rawData.studyAssets)
+      ? rawData.studyAssets
+          .map(normalizeStudyAsset)
+          .filter((asset): asset is StudyAsset => asset !== null)
+      : [],
+    studyRecords: Array.isArray(rawData.studyRecords)
+      ? rawData.studyRecords
+          .map(normalizeStudyRecord)
+          .filter((record): record is StudyRecord => record !== null)
       : [],
   };
 }

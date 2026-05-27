@@ -4,7 +4,12 @@ import { memo, useId, useState, type FormEvent } from "react";
 type Props = {
   /** 已有的分类列表（用作 datalist 自动补全），如 ["数学", "英语"] */
   existingCategories?: string[];
-  onAddBook: (title: string, totalPages: number, category?: string | null) => Promise<boolean>;
+  onAddBook: (
+    title: string,
+    totalPages: number,
+    category?: string | null,
+    deadline?: string | null,
+  ) => Promise<boolean>;
 };
 
 export const AddBookPanel = memo(function AddBookPanel({
@@ -14,14 +19,16 @@ export const AddBookPanel = memo(function AddBookPanel({
   const [title, setTitle] = useState("");
   const [totalPages, setTotalPages] = useState("");
   const [category, setCategory] = useState("");
+  const [deadline, setDeadline] = useState("");
   const datalistId = useId();
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const saved = await onAddBook(title, Number(totalPages), category || null);
+    const saved = await onAddBook(title, Number(totalPages), category || null, deadline || null);
     if (saved) {
       setTitle("");
       setTotalPages("");
+      setDeadline("");
       // 保留 category 让用户连续添加同分类多本
     }
   }
@@ -35,7 +42,7 @@ export const AddBookPanel = memo(function AddBookPanel({
         aria-hidden="true"
         className="pointer-events-none absolute -right-2 -top-2 h-12 w-12 text-emerald-100 opacity-0 transition-opacity duration-300 group-hover:opacity-100"
       />
-      <div className="relative grid gap-3 md:grid-cols-[minmax(0,1fr)_140px_140px_auto] md:items-end">
+      <div className="relative grid gap-3 md:grid-cols-[minmax(0,1fr)_128px_128px_150px_auto] md:items-end">
         <label className="block text-xs font-semibold text-slate-600">
           书名/科目名
           <input
@@ -71,6 +78,15 @@ export const AddBookPanel = memo(function AddBookPanel({
             placeholder="300"
             type="number"
             value={totalPages}
+          />
+        </label>
+        <label className="block text-xs font-semibold text-slate-600">
+          截止日期（可选）
+          <input
+            className="mt-1.5 w-full rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-950 transition focus:border-emerald-400 focus:bg-white focus:outline-none"
+            onChange={(e) => setDeadline(e.target.value)}
+            type="date"
+            value={deadline}
           />
         </label>
         <button
