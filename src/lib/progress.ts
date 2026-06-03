@@ -680,6 +680,30 @@ export function toggleDailyPlan(data: AppData, planId: string): AppData {
   };
 }
 
+export function completeDailyPlan(data: AppData, planId: string | null): AppData {
+  if (!planId) {
+    return data;
+  }
+
+  const plan = data.dailyPlans.find((item) => item.id === planId);
+  if (!plan || plan.isDone) {
+    return data;
+  }
+
+  return {
+    ...data,
+    dailyPlans: data.dailyPlans.map((item) =>
+      item.id === planId
+        ? {
+            ...item,
+            isDone: true,
+            updatedAt: new Date().toISOString(),
+          }
+        : item,
+    ),
+  };
+}
+
 export function deleteDailyPlan(data: AppData, planId: string): AppData {
   return {
     ...data,
@@ -848,6 +872,58 @@ export function toggleRecurringPlanForDate(
   };
 }
 
+export function completeRecurringPlanForDate(
+  data: AppData,
+  planId: string | null,
+  date: string,
+): AppData {
+  if (!planId || !date) {
+    return data;
+  }
+
+  const plan = data.recurringPlans.find((item) => item.id === planId);
+  if (!plan) {
+    return data;
+  }
+
+  const now = new Date().toISOString();
+  const existingLog = getRecurringPlanLog(data.recurringPlanLogs, planId, date);
+
+  if (existingLog) {
+    if (existingLog.isDone) {
+      return data;
+    }
+
+    return {
+      ...data,
+      recurringPlanLogs: data.recurringPlanLogs.map((log) =>
+        log.id === existingLog.id
+          ? {
+              ...log,
+              isDone: true,
+              updatedAt: now,
+            }
+          : log,
+      ),
+    };
+  }
+
+  return {
+    ...data,
+    recurringPlanLogs: [
+      ...data.recurringPlanLogs,
+      {
+        id: createId("habit_log"),
+        recurringPlanId: planId,
+        date,
+        isDone: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ],
+  };
+}
+
 /** 彻底删除一个每日习惯，连同它的所有完成记录。 */
 export function deleteRecurringPlan(data: AppData, planId: string): AppData {
   return {
@@ -896,7 +972,7 @@ export function addStudyRecord(
   );
 
   if (!date) {
-    return { ok: false, message: "请选择学习记录日期。" };
+    return { ok: false, message: "请选择学习足迹日期。" };
   }
 
   if (!trimmedTitle && !trimmedNote && validAssetIds.length === 0) {
@@ -904,14 +980,14 @@ export function addStudyRecord(
   }
 
   if (validAssetIds.length > 6) {
-    return { ok: false, message: "一条学习记录最多上传 6 张图片。" };
+    return { ok: false, message: "一条学习足迹最多上传 6 张图片。" };
   }
 
   const now = new Date().toISOString();
   const record: StudyRecord = {
     id: createId("record"),
     date,
-    title: trimmedTitle || "学习记录",
+    title: trimmedTitle || "学习足迹",
     note: trimmedNote,
     bookId: normalizePlanBookId(data, bookId),
     dailyPlanId: data.dailyPlans.some((plan) => plan.id === dailyPlanId) ? dailyPlanId : null,
@@ -946,7 +1022,7 @@ export function updateStudyRecord(
   const record = data.studyRecords.find((item) => item.id === recordId);
 
   if (!record) {
-    return { ok: false, message: "没有找到这条学习记录。" };
+    return { ok: false, message: "没有找到这条学习足迹。" };
   }
 
   if (!trimmedTitle && !trimmedNote && record.assetIds.length === 0) {
@@ -961,7 +1037,7 @@ export function updateStudyRecord(
         item.id === recordId
           ? {
               ...item,
-              title: trimmedTitle || "学习记录",
+              title: trimmedTitle || "学习足迹",
               note: trimmedNote,
               bookId: normalizePlanBookId(data, bookId),
               dailyPlanId: data.dailyPlans.some((plan) => plan.id === dailyPlanId)

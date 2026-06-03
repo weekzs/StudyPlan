@@ -12,7 +12,7 @@ import { memo, useEffect, useState, type FormEvent } from "react";
 import type { AppData, Book, BookStats, ProgressEntry } from "../types";
 import { assetUrl } from "../lib/assets";
 import { formatShortDate } from "../lib/date";
-import { getBookColor, getBookRoundEntries } from "../lib/progress";
+import { getBookColor, getBookRoundEntries, getPreviousEntry } from "../lib/progress";
 import { StatCard } from "./StatCard";
 import { CalendarPanel } from "./CalendarPanel";
 import { RoundsHistory } from "./RoundsHistory";
@@ -114,6 +114,8 @@ type Props = {
   onOpenRecords: (date?: string) => void;
 };
 
+type ProgressMode = "delta" | "page";
+
 export const BookDetailView = memo(function BookDetailView({
   book,
   data,
@@ -146,29 +148,64 @@ export const BookDetailView = memo(function BookDetailView({
     .slice(0, 6);
   const [draftDate, setDraftDate] = useState(today);
   const [draftPage, setDraftPage] = useState(String(stats.latestEntry?.page ?? 0));
-  const [draftManualDailyPages, setDraftManualDailyPages] = useState("");
+  const [draftDelta, setDraftDelta] = useState("");
+  const [progressMode, setProgressMode] = useState<ProgressMode>("delta");
+  const [progressError, setProgressError] = useState("");
+  const draftCurrentEntry =
+    data.entries.find(
+      (entry) =>
+        entry.bookId === book.id && entry.date === draftDate && entry.round === stats.currentRound,
+    ) ?? null;
+  const draftPreviousEntry = getPreviousEntry(data.entries, book.id, draftDate, stats.currentRound);
+  const draftBaselinePage = draftCurrentEntry?.baselinePage ?? draftPreviousEntry?.page ?? 0;
 
   useEffect(() => {
     setDraftDate(today);
-    setDraftPage(String(stats.latestEntry?.page ?? 0));
-    setDraftManualDailyPages("");
-  }, [book.id, book.title, book.totalPages, stats.currentRound, stats.latestEntry?.page, today]);
+  }, [book.id, today]);
+
+  useEffect(() => {
+    const page = draftCurrentEntry?.page ?? draftBaselinePage;
+    setDraftPage(String(page));
+    setDraftDelta(draftCurrentEntry ? String(Math.max(draftCurrentEntry.dailyPages, 0)) : "");
+    setProgressMode("delta");
+    setProgressError("");
+  }, [
+    book.id,
+    book.title,
+    book.totalPages,
+    draftBaselinePage,
+    draftCurrentEntry?.dailyPages,
+    draftCurrentEntry?.page,
+    stats.currentRound,
+  ]);
 
   async function submitProgress(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const manualDailyPages =
-      draftManualDailyPages.trim() === "" ? null : Number(draftManualDailyPages);
-    const saved = await onSaveProgress(book.id, draftDate, Number(draftPage), manualDailyPages);
+    setProgressError("");
+    const rawValue = progressMode === "delta" ? draftDelta : draftPage;
+    const numericValue = rawValue.trim() === "" ? 0 : Number(rawValue);
+    if (!Number.isFinite(numericValue)) {
+      setProgressError(progressMode === "delta" ? "请输入有效的新增页数。" : "请输入有效的当前页码。");
+      return;
+    }
+    if (numericValue < 0) {
+      setProgressError(progressMode === "delta" ? "新增页数不能小于 0。" : "当前页不能小于 0。");
+      return;
+    }
+    const page = progressMode === "delta" ? draftBaselinePage + numericValue : numericValue;
+    const manualDailyPages = progressMode === "delta" ? numericValue : null;
+    const saved = await onSaveProgress(book.id, draftDate, page, manualDailyPages);
     if (saved) {
-      setDraftPage(String(Number(draftPage)));
-      setDraftManualDailyPages("");
+      setDraftPage(String(page));
+      setDraftDelta(String(Math.max(progressMode === "delta" ? numericValue : page - draftBaselinePage, 0)));
     }
   }
 
   function useEntryForEdit(entry: ProgressEntry) {
     setDraftDate(entry.date);
     setDraftPage(String(entry.page));
-    setDraftManualDailyPages(entry.dailyPagesMode === "manual" ? String(entry.dailyPages) : "");
+    setDraftDelta(String(Math.max(entry.dailyPages, 0)));
+    setProgressMode("delta");
   }
 
   async function handleStartNewRound() {
@@ -193,6 +230,20 @@ export const BookDetailView = memo(function BookDetailView({
           : stats.deadlineStatus === "complete"
             ? "本轮已完成"
             : "编辑书籍可设置";
+  const progressDeltaPreview =
+    progressMode === "delta"
+      ? Number.isFinite(Number(draftDelta)) && draftDelta.trim() !== ""
+        ? Math.max(Number(draftDelta), 0)
+        : 0
+      : Number.isFinite(Number(draftPage))
+        ? Math.max(Number(draftPage) - draftBaselinePage, 0)
+        : 0;
+  const progressPagePreview =
+    progressMode === "delta"
+      ? draftBaselinePage + progressDeltaPreview
+      : Number.isFinite(Number(draftPage))
+        ? Number(draftPage)
+        : draftBaselinePage;
 
   return (
     <div className="space-y-6">
@@ -319,9 +370,29 @@ export const BookDetailView = memo(function BookDetailView({
                 <div>
                   <h2 className="font-semibold text-slate-950">记录进度</h2>
                   <p className="text-xs text-slate-500">
-                    输入当天最后读到的页码（第 {stats.currentRound} 轮）
+                    默认填今天新增页数（第 {stats.currentRound} 轮）
                   </p>
                 </div>
+              </div>
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs font-semibold">
+                <button
+                  className={`rounded-md px-2.5 py-1.5 transition ${
+                    progressMode === "delta" ? "bg-white text-blue-700 shadow-sm" : "text-slate-500 hover:text-slate-900"
+                  }`}
+                  onClick={() => setProgressMode("delta")}
+                  type="button"
+                >
+                  填新增
+                </button>
+                <button
+                  className={`rounded-md px-2.5 py-1.5 transition ${
+                    progressMode === "page" ? "bg-white text-blue-700 shadow-sm" : "text-slate-500 hover:text-slate-900"
+                  }`}
+                  onClick={() => setProgressMode("page")}
+                  type="button"
+                >
+                  填当前页
+                </button>
               </div>
             </div>
 
@@ -336,31 +407,57 @@ export const BookDetailView = memo(function BookDetailView({
                   value={draftDate}
                 />
               </label>
-              <label className="block text-sm font-medium text-slate-700">
-                当前读到第几页
-                <input
-                  className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-950 transition focus:border-blue-400 focus:bg-white"
-                  min={0}
-                  max={book.totalPages}
-                  onChange={(e) => setDraftPage(e.target.value)}
-                  type="number"
-                  value={draftPage}
-                />
-              </label>
-              <label className="block text-sm font-medium text-slate-700">
-                今天实际新增（可选）
-                <input
-                  className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-950 transition focus:border-blue-400 focus:bg-white"
-                  min={0}
-                  onChange={(e) => setDraftManualDailyPages(e.target.value)}
-                  placeholder="漏记昨天时，例如填 1"
-                  type="number"
-                  value={draftManualDailyPages}
-                />
-                <span className="mt-1 block text-xs leading-5 text-slate-500">
-                  留空按最近一次记录自动算；填写后，今天预测速度按这个数。
-                </span>
-              </label>
+              {progressMode === "delta" ? (
+                <label className="block text-sm font-medium text-slate-700">
+                  今日新增页数
+                  <input
+                    autoComplete="off"
+                    className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-950 transition focus:border-blue-400 focus:bg-white"
+                    inputMode="numeric"
+                    min={0}
+                    onChange={(e) => {
+                      setDraftDelta(e.target.value);
+                      const value = Number(e.target.value);
+                      if (e.target.value.trim() !== "" && Number.isFinite(value)) {
+                        setDraftPage(String(draftBaselinePage + Math.max(value, 0)));
+                      }
+                    }}
+                    placeholder="例如填 4"
+                    type="number"
+                    value={draftDelta}
+                  />
+                </label>
+              ) : (
+                <label className="block text-sm font-medium text-slate-700">
+                  当前读到第几页
+                  <input
+                    autoComplete="off"
+                    className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-950 transition focus:border-blue-400 focus:bg-white"
+                    inputMode="numeric"
+                    min={0}
+                    max={book.totalPages}
+                    onChange={(e) => {
+                      setDraftPage(e.target.value);
+                      const value = Number(e.target.value);
+                      if (e.target.value.trim() !== "" && Number.isFinite(value)) {
+                        setDraftDelta(String(Math.max(value - draftBaselinePage, 0)));
+                      }
+                    }}
+                    type="number"
+                    value={draftPage}
+                  />
+                </label>
+              )}
+              <div className="rounded-lg border border-slate-200 bg-blue-50/50 px-3 py-2 text-xs leading-5 text-slate-600">
+                上次基准 <span className="font-semibold tabular-nums text-slate-900">{draftBaselinePage}</span> 页；
+                本次会保存到第 <span className="font-semibold tabular-nums text-slate-900">{Math.max(progressPagePreview, 0)}</span> 页，
+                今日新增 <span className="font-semibold tabular-nums text-slate-900">{Math.max(progressDeltaPreview, 0)}</span> 页。
+              </div>
+              {progressError ? (
+                <div aria-live="polite" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+                  {progressError}
+                </div>
+              ) : null}
               <button
                 className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-slate-950 to-slate-800 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow"
                 type="submit"
@@ -381,9 +478,9 @@ export const BookDetailView = memo(function BookDetailView({
           <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-soft">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h2 className="font-semibold text-slate-950">学习证据</h2>
+                <h2 className="font-semibold text-slate-950">学习足迹</h2>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  上传图片或备注，保存在这本书的记录流里。
+                  上传图片或备注，保存在这本书的足迹流里。
                 </p>
               </div>
               <button
@@ -440,7 +537,7 @@ export const BookDetailView = memo(function BookDetailView({
                 type="button"
               >
                 <Camera className="h-4 w-4" />
-                还没有图片记录，去上传今天的学习证据
+                还没有图片记录，去上传今天的学习足迹
               </button>
             )}
           </section>

@@ -170,7 +170,11 @@ export const ShelfView = memo(function ShelfView({
           </div>
         </div>
 
-        <AddBookPanel existingCategories={existingCategories} onAddBook={onAddBook} />
+        <AddBookPanel
+          defaultOpen={stats.length === 0}
+          existingCategories={existingCategories}
+          onAddBook={onAddBook}
+        />
 
         {stats.length > 0 ? (
           <div className="space-y-4">

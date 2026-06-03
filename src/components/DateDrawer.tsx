@@ -416,15 +416,15 @@ export const DateDrawer = memo(function DateDrawer({
           </div>
         </section>
 
-        {/* 学习证据 */}
+        {/* 学习足迹 */}
         <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-soft">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <h3 className="text-sm font-semibold text-slate-950">学习证据</h3>
+              <h3 className="text-sm font-semibold text-slate-950">学习足迹</h3>
               <p className="mt-0.5 text-xs text-slate-500">
                 {dayStudyRecords.length > 0
                   ? `最近 ${dayStudyRecords.length} 条图片/备注`
-                  : "这天还没有上传记录"}
+                  : "这天还没有学习足迹"}
               </p>
             </div>
             <button
@@ -433,7 +433,7 @@ export const DateDrawer = memo(function DateDrawer({
               type="button"
             >
               <Images className="h-3.5 w-3.5" />
-              去记录页
+              去足迹页
             </button>
           </div>
           {dayStudyRecords.length > 0 ? (
@@ -474,7 +474,7 @@ export const DateDrawer = memo(function DateDrawer({
             </div>
           ) : (
             <p className="mt-3 rounded-lg bg-slate-50 px-3 py-3 text-sm text-slate-500">
-              可以把今天的打卡图、笔记截图上传到学习记录页。
+              可以把今天的打卡图、笔记截图上传到学习足迹页。
             </p>
           )}
         </section>

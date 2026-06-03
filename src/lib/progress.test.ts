@@ -7,6 +7,8 @@ import {
   addStudyAssets,
   addStudyNote,
   addStudyRecord,
+  completeDailyPlan,
+  completeRecurringPlanForDate,
   createEmptyData,
   deleteDailyPlan,
   deleteRecurringPlan,
@@ -149,6 +151,22 @@ describe("progress logic", () => {
     expect(getPlansForDate(data.dailyPlans, "2026-05-20")).toHaveLength(0);
   });
 
+  it("can complete a linked daily plan without toggling it back", () => {
+    let data = seedBook(300);
+    const added = addDailyPlan(data, "2026-05-20", "整理错题", null);
+    expect(added.ok).toBe(true);
+    if (!added.ok) return;
+
+    data = added.data;
+    const plan = data.dailyPlans[0];
+
+    data = completeDailyPlan(data, plan.id);
+    expect(data.dailyPlans[0].isDone).toBe(true);
+
+    data = completeDailyPlan(data, plan.id);
+    expect(data.dailyPlans[0].isDone).toBe(true);
+  });
+
   it("shows active recurring plans every day and stores completion per date", () => {
     let data = seedBook(300);
     const book = data.books[0];
@@ -181,6 +199,24 @@ describe("progress logic", () => {
 
     data = toggleRecurringPlanActive(data, habit.id, "2026-05-22");
     expect(getActiveRecurringPlansForDate(data.recurringPlans, "2026-05-22")).toHaveLength(0);
+    expect(getRecurringPlanLog(data.recurringPlanLogs, habit.id, "2026-05-20")?.isDone).toBe(true);
+  });
+
+  it("can complete a linked recurring plan for one date without toggling it back", () => {
+    let data = seedBook(300);
+    const added = addRecurringPlan(data, "背单词", null, "2026-05-20");
+    expect(added.ok).toBe(true);
+    if (!added.ok) return;
+
+    data = added.data;
+    const habit = data.recurringPlans[0];
+
+    data = completeRecurringPlanForDate(data, habit.id, "2026-05-20");
+    expect(getRecurringPlanLog(data.recurringPlanLogs, habit.id, "2026-05-20")?.isDone).toBe(true);
+    expect(getRecurringPlanLog(data.recurringPlanLogs, habit.id, "2026-05-21")).toBeNull();
+
+    data = completeRecurringPlanForDate(data, habit.id, "2026-05-20");
+    expect(data.recurringPlanLogs).toHaveLength(1);
     expect(getRecurringPlanLog(data.recurringPlanLogs, habit.id, "2026-05-20")?.isDone).toBe(true);
   });
 

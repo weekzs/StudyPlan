@@ -8,6 +8,8 @@ import {
   addStudyNote,
   addStudyRecord,
   archiveStudyNote,
+  completeDailyPlan,
+  completeRecurringPlanForDate,
   createEmptyData,
   deleteBook,
   deleteDailyPlan,
@@ -271,7 +273,14 @@ export function useAppData() {
         await Promise.allSettled(assets.map((asset) => deleteStudyAsset(asset.id)));
         return false;
       }
-      return commitData(result.data, "学习记录已保存。");
+      let nextData = result.data;
+      nextData = completeDailyPlan(nextData, dailyPlanId);
+      nextData = completeRecurringPlanForDate(nextData, recurringPlanId, date);
+      const saved = await commitData(nextData, "学习足迹已保存。");
+      if (!saved) {
+        await Promise.allSettled(assets.map((asset) => deleteStudyAsset(asset.id)));
+      }
+      return saved;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [data],
@@ -299,7 +308,11 @@ export function useAppData() {
         showNotice("error", result.message);
         return false;
       }
-      return commitData(result.data, "学习记录已更新。");
+      const record = data.studyRecords.find((item) => item.id === recordId);
+      let nextData = result.data;
+      nextData = completeDailyPlan(nextData, dailyPlanId);
+      nextData = completeRecurringPlanForDate(nextData, recurringPlanId, record?.date ?? today);
+      return commitData(nextData, "学习足迹已更新。");
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [data],
@@ -309,7 +322,7 @@ export function useAppData() {
     async (recordId: string) => {
       const record = data.studyRecords.find((item) => item.id === recordId);
       if (!record) return;
-      if (!window.confirm("删除这条学习记录和只属于它的图片？")) return;
+      if (!window.confirm("删除这条学习足迹和只属于它的图片？")) return;
 
       const remainingAssetIds = new Set(
         data.studyRecords
@@ -318,7 +331,7 @@ export function useAppData() {
       );
       const orphanAssetIds = record.assetIds.filter((assetId) => !remainingAssetIds.has(assetId));
       await Promise.allSettled(orphanAssetIds.map((assetId) => deleteStudyAsset(assetId)));
-      await commitData(deleteStudyRecord(data, recordId), "学习记录已删除。");
+      await commitData(deleteStudyRecord(data, recordId), "学习足迹已删除。");
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [data],

@@ -170,7 +170,7 @@ function normalizeStudyAsset(asset: Partial<StudyAsset>): StudyAsset | null {
 
   return {
     id: String(asset.id),
-    originalName: String(asset.originalName ?? "学习记录图片"),
+    originalName: String(asset.originalName ?? "学习足迹图片"),
     mimeType,
     size: Number.isFinite(asset.size) ? Number(asset.size) : 0,
     extension,
@@ -190,7 +190,7 @@ function normalizeStudyRecord(record: Partial<StudyRecord>): StudyRecord | null 
   return {
     id: String(record.id),
     date: String(record.date),
-    title: String(record.title ?? "学习记录"),
+    title: String(record.title ?? "学习足迹"),
     note: String(record.note ?? ""),
     bookId: record.bookId ? String(record.bookId) : null,
     dailyPlanId: record.dailyPlanId ? String(record.dailyPlanId) : null,

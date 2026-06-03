@@ -4,6 +4,7 @@ import { memo, useId, useState, type FormEvent } from "react";
 type Props = {
   /** 已有的分类列表（用作 datalist 自动补全），如 ["数学", "英语"] */
   existingCategories?: string[];
+  defaultOpen?: boolean;
   onAddBook: (
     title: string,
     totalPages: number,
@@ -14,8 +15,10 @@ type Props = {
 
 export const AddBookPanel = memo(function AddBookPanel({
   existingCategories = [],
+  defaultOpen = false,
   onAddBook,
 }: Props) {
+  const [isOpen, setIsOpen] = useState(defaultOpen);
   const [title, setTitle] = useState("");
   const [totalPages, setTotalPages] = useState("");
   const [category, setCategory] = useState("");
@@ -29,8 +32,34 @@ export const AddBookPanel = memo(function AddBookPanel({
       setTitle("");
       setTotalPages("");
       setDeadline("");
+      setIsOpen(false);
       // 保留 category 让用户连续添加同分类多本
     }
+  }
+
+  if (!isOpen) {
+    return (
+      <button
+        className="float-card-sm flex w-full items-center justify-between gap-3 rounded-xl border border-emerald-200/70 bg-white/90 px-4 py-3 text-left shadow-soft transition hover:border-emerald-300 hover:bg-emerald-50/40"
+        onClick={() => setIsOpen(true)}
+        type="button"
+      >
+        <span className="flex items-center gap-3">
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+            <Plus className="h-4 w-4" />
+          </span>
+          <span>
+            <span className="block text-sm font-bold text-slate-950">添加学习项目</span>
+            <span className="mt-0.5 block text-xs text-slate-500">
+              添加书籍、课程或科目，并可设置当前轮次截止日期。
+            </span>
+          </span>
+        </span>
+        <span className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white">
+          新增
+        </span>
+      </button>
+    );
   }
 
   return (
@@ -42,7 +71,7 @@ export const AddBookPanel = memo(function AddBookPanel({
         aria-hidden="true"
         className="pointer-events-none absolute -right-2 -top-2 h-12 w-12 text-emerald-100 opacity-0 transition-opacity duration-300 group-hover:opacity-100"
       />
-      <div className="relative grid gap-3 md:grid-cols-[minmax(0,1fr)_128px_128px_150px_auto] md:items-end">
+      <div className="relative grid gap-3 md:grid-cols-[minmax(0,1fr)_128px_128px_150px_auto_auto] md:items-end">
         <label className="block text-xs font-semibold text-slate-600">
           书名/科目名
           <input
@@ -95,6 +124,13 @@ export const AddBookPanel = memo(function AddBookPanel({
         >
           <Plus className="h-4 w-4" />
           添加
+        </button>
+        <button
+          className="inline-flex h-10 items-center justify-center rounded-md border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-600 transition hover:bg-slate-50"
+          onClick={() => setIsOpen(false)}
+          type="button"
+        >
+          收起
         </button>
       </div>
     </form>

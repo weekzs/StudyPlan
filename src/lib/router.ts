@@ -1,6 +1,8 @@
 export type ViewId =
   | "home"
-  | "records"
+  | "today"
+  | "day"
+  | "trail"
   | "shelf"
   | "timeline"
   | "calendar"
@@ -13,11 +15,14 @@ export type RouteState = {
   filterBookId: string | null;
   date: string | null;
   month: string | null;
+  legacyRecordsPath: boolean;
 };
 
 export const VIEW_PATHS: Record<ViewId, string> = {
   home: "/",
-  records: "/records",
+  today: "/today",
+  day: "/day",
+  trail: "/trail",
   shelf: "/books",
   timeline: "/timeline",
   calendar: "/calendar",
@@ -58,10 +63,14 @@ export function parseRoute(location: Location = window.location): RouteState {
     filterBookId: searchParams.get("bookId"),
     date: searchParams.get("date"),
     month: searchParams.get("month"),
+    legacyRecordsPath: false,
   };
 
   if (pathname === "/") return route;
-  if (pathname === "/records") return { ...route, view: "records" };
+  if (pathname === "/today") return { ...route, view: "today", date: searchParams.get("date") };
+  if (pathname === "/day") return { ...route, view: "day" };
+  if (pathname === "/trail") return { ...route, view: "trail" };
+  if (pathname === "/records") return { ...route, view: "trail", legacyRecordsPath: true };
   if (pathname === "/timeline") return { ...route, view: "timeline" };
   if (pathname === "/calendar") return { ...route, view: "calendar" };
   if (pathname === "/notes") return { ...route, view: "notes" };

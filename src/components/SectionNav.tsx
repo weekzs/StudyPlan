@@ -2,13 +2,14 @@ import {
   BellRing,
   BookMarked,
   CalendarDays,
+  CheckSquare2,
   History,
   Images,
   Repeat2,
   TrendingUp,
 } from "lucide-react";
 import { memo } from "react";
-import { VIEW_PATHS, type ViewId } from "../lib/router";
+import { buildHref, VIEW_PATHS, type ViewId } from "../lib/router";
 
 const TABS: {
   id: ViewId;
@@ -25,10 +26,17 @@ const TABS: {
     hue: "slate",
   },
   {
-    id: "records",
-    label: "学习记录",
+    id: "today",
+    label: "今日",
+    icon: CheckSquare2,
+    description: "今天的习惯、计划和进度",
+    hue: "emerald",
+  },
+  {
+    id: "trail",
+    label: "学习足迹",
     icon: Images,
-    description: "图片证据、记录流",
+    description: "图片、备注和足迹流",
     hue: "blue",
   },
   {
@@ -61,9 +69,9 @@ const TABS: {
   },
   {
     id: "habits",
-    label: "习惯",
+    label: "习惯管理",
     icon: Repeat2,
-    description: "每日重复任务",
+    description: "每日习惯模板",
     hue: "amber",
   },
 ];
@@ -92,6 +100,8 @@ type Props = {
   reminderCount?: number;
   bookCount?: number;
   habitCount?: number;
+  today: string;
+  activeDate?: string | null;
 };
 
 export const SectionNav = memo(function SectionNav({
@@ -100,12 +110,16 @@ export const SectionNav = memo(function SectionNav({
   reminderCount = 0,
   bookCount = 0,
   habitCount = 0,
+  today,
+  activeDate = null,
 }: Props) {
   return (
     <nav aria-label="主导航" className="flex items-center gap-1 overflow-x-auto py-2">
       {TABS.map((tab) => {
         const Icon = tab.icon;
-        const isActive = active === tab.id;
+        const isActive =
+          active === tab.id ||
+          (active === "day" && tab.id === "today" && (activeDate ?? today) === today);
         const badge =
           tab.id === "notes" && reminderCount > 0
             ? { count: reminderCount, urgent: true }
@@ -114,13 +128,14 @@ export const SectionNav = memo(function SectionNav({
               : tab.id === "habits" && habitCount > 0
                 ? { count: habitCount, urgent: false }
                 : null;
-        const href = VIEW_PATHS[tab.id];
+        const href = tab.id === "today" ? buildHref("day", { date: today }) : VIEW_PATHS[tab.id];
 
         return (
           <a
             key={tab.id}
             href={href}
             onClick={(event) => {
+              if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
               event.preventDefault();
               onNavigate(href);
             }}

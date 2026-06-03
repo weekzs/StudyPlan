@@ -2,15 +2,15 @@ import {
   Camera,
   Edit3,
   Filter,
-  ImagePlus,
+  Images,
   Link2,
   Save,
   Trash2,
   X,
 } from "lucide-react";
 import { memo, useEffect, useMemo, useState, type FormEvent } from "react";
-import type { AppData, StudyAsset, StudyRecord } from "../types";
-import { assetUrl, MAX_STUDY_RECORD_FILES, uploadStudyAsset } from "../lib/assets";
+import type { AppData, StudyRecord } from "../types";
+import { assetUrl } from "../lib/assets";
 import { formatShortDate } from "../lib/date";
 import {
   getActiveRecurringPlansForDate,
@@ -18,6 +18,7 @@ import {
   getPlansForDate,
 } from "../lib/progress";
 import { buildBookHref } from "../lib/router";
+import { RecordComposer } from "./RecordComposer";
 
 type Props = {
   data: AppData;
@@ -31,7 +32,7 @@ type Props = {
     bookId: string | null,
     dailyPlanId: string | null,
     recurringPlanId: string | null,
-    assets: StudyAsset[],
+    assets: AppData["studyAssets"],
   ) => Promise<boolean>;
   onUpdateStudyRecord: (
     recordId: string,
@@ -67,17 +68,9 @@ export const RecordsView = memo(function RecordsView({
   onDeleteStudyRecord,
   onNavigate,
 }: Props) {
-  const [recordDate, setRecordDate] = useState(initialDate ?? today);
   const [filterDate, setFilterDate] = useState(initialDate ?? "");
   const [filterBookId, setFilterBookId] = useState(initialBookId ?? "");
   const [onlyWithImages, setOnlyWithImages] = useState(false);
-  const [title, setTitle] = useState("");
-  const [note, setNote] = useState("");
-  const [bookId, setBookId] = useState("");
-  const [planRef, setPlanRef] = useState("");
-  const [files, setFiles] = useState<File[]>([]);
-  const [error, setError] = useState("");
-  const [isUploading, setIsUploading] = useState(false);
   const [previewAssetId, setPreviewAssetId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
@@ -86,15 +79,11 @@ export const RecordsView = memo(function RecordsView({
   const [editingPlanRef, setEditingPlanRef] = useState("");
 
   useEffect(() => {
-    if (initialDate) {
-      setRecordDate(initialDate);
-      setFilterDate(initialDate);
-    }
+    if (initialDate) setFilterDate(initialDate);
   }, [initialDate]);
 
   useEffect(() => {
     setFilterBookId(initialBookId ?? "");
-    if (initialBookId) setBookId(initialBookId);
   }, [initialBookId]);
 
   const booksById = useMemo(() => new Map(data.books.map((book) => [book.id, book])), [data.books]);
@@ -102,40 +91,6 @@ export const RecordsView = memo(function RecordsView({
     () => new Map(data.studyAssets.map((asset) => [asset.id, asset])),
     [data.studyAssets],
   );
-
-  const planOptions = useMemo(() => {
-    const dailyPlans = getPlansForDate(data.dailyPlans, recordDate).map((plan) => ({
-      id: `daily:${plan.id}`,
-      label: plan.title,
-      tag: "当天计划",
-    }));
-    const recurringPlans = getActiveRecurringPlansForDate(data.recurringPlans, recordDate).map(
-      (plan) => ({
-        id: `habit:${plan.id}`,
-        label: plan.title,
-        tag: "每日习惯",
-      }),
-    );
-    return [...dailyPlans, ...recurringPlans];
-  }, [data.dailyPlans, data.recurringPlans, recordDate]);
-
-  const editingPlanOptions = useMemo(() => {
-    if (!editingId) return [];
-    const record = data.studyRecords.find((item) => item.id === editingId);
-    const date = record?.date ?? today;
-    return [
-      ...getPlansForDate(data.dailyPlans, date).map((plan) => ({
-        id: `daily:${plan.id}`,
-        label: plan.title,
-        tag: "当天计划",
-      })),
-      ...getActiveRecurringPlansForDate(data.recurringPlans, date).map((plan) => ({
-        id: `habit:${plan.id}`,
-        label: plan.title,
-        tag: "每日习惯",
-      })),
-    ];
-  }, [data.dailyPlans, data.recurringPlans, data.studyRecords, editingId, today]);
 
   const filteredRecords = useMemo(() => {
     return data.studyRecords
@@ -159,53 +114,38 @@ export const RecordsView = memo(function RecordsView({
     return Array.from(groups.entries());
   }, [filteredRecords]);
 
-  function updateFiles(nextFiles: FileList | null) {
-    const selected = Array.from(nextFiles ?? []);
-    if (selected.length > MAX_STUDY_RECORD_FILES) {
-      setError(`一条学习记录最多上传 ${MAX_STUDY_RECORD_FILES} 张图片。`);
-      setFiles(selected.slice(0, MAX_STUDY_RECORD_FILES));
-      return;
-    }
-    setError("");
-    setFiles(selected);
-  }
+  const titleSuggestions = useMemo(() => {
+    const suggestionDate = filterDate || initialDate || today;
+    const values = [
+      ...data.studyRecords
+        .slice()
+        .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+        .map((record) => record.title),
+      ...getPlansForDate(data.dailyPlans, suggestionDate).map((plan) => plan.title),
+      ...getActiveRecurringPlansForDate(data.recurringPlans, suggestionDate).map(
+        (plan) => plan.title,
+      ),
+    ];
+    return Array.from(new Set(values.map((value) => value.trim()).filter(Boolean))).slice(0, 30);
+  }, [data.dailyPlans, data.recurringPlans, data.studyRecords, filterDate, initialDate, today]);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError("");
-
-    if (files.length > MAX_STUDY_RECORD_FILES) {
-      setError(`一条学习记录最多上传 ${MAX_STUDY_RECORD_FILES} 张图片。`);
-      return;
-    }
-
-    setIsUploading(true);
-    try {
-      const uploadedAssets = await Promise.all(files.map((file) => uploadStudyAsset(file)));
-      const { dailyPlanId, recurringPlanId } = splitPlanRef(planRef);
-      const saved = await onAddStudyRecord(
-        recordDate,
-        title,
-        note,
-        bookId || null,
-        dailyPlanId,
-        recurringPlanId,
-        uploadedAssets,
-      );
-      if (saved) {
-        setTitle("");
-        setNote("");
-        setBookId("");
-        setPlanRef("");
-        setFiles([]);
-        setFilterDate(recordDate);
-      }
-    } catch (uploadError) {
-      setError(uploadError instanceof Error ? uploadError.message : "图片上传失败，请重试。");
-    } finally {
-      setIsUploading(false);
-    }
-  }
+  const editingPlanOptions = useMemo(() => {
+    if (!editingId) return [];
+    const record = data.studyRecords.find((item) => item.id === editingId);
+    const date = record?.date ?? today;
+    return [
+      ...getPlansForDate(data.dailyPlans, date).map((plan) => ({
+        id: `daily:${plan.id}`,
+        label: plan.title,
+        tag: "当天计划",
+      })),
+      ...getActiveRecurringPlansForDate(data.recurringPlans, date).map((plan) => ({
+        id: `habit:${plan.id}`,
+        label: plan.title,
+        tag: "每日习惯",
+      })),
+    ];
+  }, [data.dailyPlans, data.recurringPlans, data.studyRecords, editingId, today]);
 
   function startEditing(record: StudyRecord) {
     setEditingId(record.id);
@@ -250,10 +190,10 @@ export const RecordsView = memo(function RecordsView({
           <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-slate-950">
             <span className="inline-flex h-7 w-1 rounded-full bg-gradient-to-b from-blue-500 to-indigo-600" />
             <Camera className="h-6 w-6 text-blue-600" />
-            学习记录
+            学习足迹
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            上传每天的学习证据，按日期、书籍和计划整理到 Docker 数据卷里。
+            保存每天的截图、照片和备注，按日期、书籍和计划整理到 Docker 数据卷里。
           </p>
         </div>
         <div className="rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
@@ -262,121 +202,35 @@ export const RecordsView = memo(function RecordsView({
       </header>
 
       <section className="grid gap-4 lg:grid-cols-[minmax(0,430px)_1fr]">
-        <form
-          className="float-card rounded-2xl border border-slate-200 bg-white p-5 shadow-soft"
-          onSubmit={submit}
-        >
+        <section className="float-card rounded-2xl border border-slate-200 bg-white p-5 shadow-soft">
           <div className="flex items-center gap-3">
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
-              <ImagePlus className="h-5 w-5" />
+              <Images className="h-5 w-5" />
             </span>
             <div>
-              <h2 className="font-semibold text-slate-950">新增学习证据</h2>
-              <p className="text-xs text-slate-500">单条最多 6 张图片，单张不超过 10 MB。</p>
+              <h2 className="font-semibold text-slate-950">添加学习足迹</h2>
+              <p className="text-xs text-slate-500">支持选择、拖拽和 Ctrl+V 粘贴图片。</p>
             </div>
           </div>
-
-          <div className="mt-5 grid gap-3">
-            <label className="block text-sm font-medium text-slate-700">
-              日期
-              <input
-                className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-950 transition focus:border-blue-400 focus:bg-white focus:outline-none"
-                onChange={(event) => {
-                  setRecordDate(event.target.value);
-                  setPlanRef("");
-                }}
-                type="date"
-                value={recordDate}
-              />
-            </label>
-            <label className="block text-sm font-medium text-slate-700">
-              标题
-              <input
-                className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-950 transition focus:border-blue-400 focus:bg-white focus:outline-none"
-                onChange={(event) => setTitle(event.target.value)}
-                placeholder="例如：英语单词打卡"
-                value={title}
-              />
-            </label>
-            <label className="block text-sm font-medium text-slate-700">
-              备注
-              <textarea
-                className="mt-2 min-h-[96px] w-full resize-y rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm leading-6 text-slate-950 transition focus:border-blue-400 focus:bg-white focus:outline-none"
-                onChange={(event) => setNote(event.target.value)}
-                placeholder="写几句今天做了什么、状态如何、下一步怎么调整"
-                value={note}
-              />
-            </label>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block text-sm font-medium text-slate-700">
-                关联书籍
-                <select
-                  className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-950 transition focus:border-blue-400 focus:bg-white focus:outline-none"
-                  onChange={(event) => setBookId(event.target.value)}
-                  value={bookId}
-                >
-                  <option value="">不关联</option>
-                  {data.books.map((book) => (
-                    <option key={book.id} value={book.id}>
-                      {book.title}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block text-sm font-medium text-slate-700">
-                关联计划
-                <select
-                  className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-950 transition focus:border-blue-400 focus:bg-white focus:outline-none"
-                  onChange={(event) => setPlanRef(event.target.value)}
-                  value={planRef}
-                >
-                  <option value="">不关联</option>
-                  {planOptions.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.tag} · {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <label className="block rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-4 text-sm text-slate-600 transition hover:border-blue-300 hover:bg-blue-50/40">
-              <span className="flex items-center gap-2 font-semibold text-slate-800">
-                <ImagePlus className="h-4 w-4 text-blue-600" />
-                选择图片
-              </span>
-              <input
-                accept="image/jpeg,image/png,image/webp"
-                className="sr-only"
-                multiple
-                onChange={(event) => updateFiles(event.target.files)}
-                type="file"
-              />
-              <span className="mt-2 block text-xs leading-5 text-slate-500">
-                {files.length > 0
-                  ? files.map((file) => file.name).join("、")
-                  : "支持 jpg / png / webp。图片会保存到 Docker 的 /data/uploads。"}
-              </span>
-            </label>
-            {error ? (
-              <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
-                {error}
-              </div>
-            ) : null}
-            <button
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0"
-              disabled={isUploading}
-              type="submit"
-            >
-              <Save className="h-4 w-4" />
-              {isUploading ? "正在上传..." : "保存学习记录"}
-            </button>
+          <div className="mt-5">
+            <RecordComposer
+              data={data}
+              date={initialDate ?? today}
+              initialBookId={initialBookId}
+              onAddStudyRecord={onAddStudyRecord}
+              onSaved={(date, bookId) => {
+                setFilterDate(date);
+                if (bookId) setFilterBookId(bookId);
+              }}
+              titleSuggestions={titleSuggestions}
+            />
           </div>
-        </form>
+        </section>
 
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-soft">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="font-semibold text-slate-950">记录流</h2>
+              <h2 className="font-semibold text-slate-950">足迹流</h2>
               <p className="mt-0.5 text-xs text-slate-500">
                 共 {filteredRecords.length} 条，按日期倒序展示。
               </p>
@@ -505,6 +359,7 @@ export const RecordsView = memo(function RecordsView({
                                         className="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-medium transition hover:-translate-y-0.5"
                                         href={buildBookHref(linkedBook.id)}
                                         onClick={(event) => {
+                                          if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                                           event.preventDefault();
                                           onNavigate(buildBookHref(linkedBook.id));
                                         }}
@@ -533,7 +388,7 @@ export const RecordsView = memo(function RecordsView({
                                 </div>
                                 <div className="flex shrink-0 gap-1">
                                   <button
-                                    aria-label="编辑学习记录"
+                                    aria-label="编辑学习足迹"
                                     className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-white hover:text-slate-950"
                                     onClick={() => startEditing(record)}
                                     type="button"
@@ -541,7 +396,7 @@ export const RecordsView = memo(function RecordsView({
                                     <Edit3 className="h-4 w-4" />
                                   </button>
                                   <button
-                                    aria-label="删除学习记录"
+                                    aria-label="删除学习足迹"
                                     className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-white hover:text-rose-600"
                                     onClick={() => onDeleteStudyRecord(record.id)}
                                     type="button"
@@ -562,6 +417,7 @@ export const RecordsView = memo(function RecordsView({
                                     if (!asset) return null;
                                     return (
                                       <button
+                                        aria-label={`预览 ${asset.originalName}`}
                                         className="group aspect-square overflow-hidden rounded-lg border border-slate-200 bg-white"
                                         key={assetId}
                                         onClick={() => setPreviewAssetId(assetId)}
@@ -570,7 +426,10 @@ export const RecordsView = memo(function RecordsView({
                                         <img
                                           alt={asset.originalName}
                                           className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                                          src={assetUrl(assetId, "thumb")}
+                                          height={160}
+                                          loading="lazy"
+                                          src={assetUrl(asset.id, "thumb")}
+                                          width={160}
                                         />
                                       </button>
                                     );
@@ -586,12 +445,9 @@ export const RecordsView = memo(function RecordsView({
                 </div>
               ))
             ) : (
-              <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-4 py-10 text-center">
-                <Camera className="mx-auto h-9 w-9 text-slate-300" />
-                <p className="mt-2 text-sm font-medium text-slate-700">还没有符合条件的学习记录</p>
-                <p className="mt-1 text-xs text-slate-500">
-                  上传图片或写一条备注，你每天的努力会在这里慢慢累积。
-                </p>
+              <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-10 text-center">
+                <Camera className="mx-auto h-8 w-8 text-slate-300" />
+                <p className="mt-2 text-sm text-slate-500">还没有符合条件的学习足迹。</p>
               </div>
             )}
           </div>
@@ -600,13 +456,14 @@ export const RecordsView = memo(function RecordsView({
 
       {previewAsset ? (
         <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
-          onClick={() => setPreviewAssetId(null)}
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
+          role="dialog"
         >
-          <div className="relative max-h-[90vh] max-w-5xl" onClick={(event) => event.stopPropagation()}>
+          <div className="relative max-h-full max-w-5xl overflow-hidden rounded-xl bg-white p-2 shadow-panel">
             <button
-              aria-label="关闭图片预览"
-              className="absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-white/90 text-slate-700 shadow-soft transition hover:bg-white"
+              aria-label="关闭预览"
+              className="absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-lg bg-white/90 text-slate-600 shadow-sm transition hover:bg-white hover:text-slate-950"
               onClick={() => setPreviewAssetId(null)}
               type="button"
             >
@@ -614,7 +471,7 @@ export const RecordsView = memo(function RecordsView({
             </button>
             <img
               alt={previewAsset.originalName}
-              className="max-h-[90vh] rounded-2xl object-contain shadow-panel"
+              className="max-h-[86vh] max-w-[92vw] rounded-lg object-contain"
               src={assetUrl(previewAsset.id, "original")}
             />
           </div>

@@ -361,7 +361,7 @@ export const HomeView = memo(function HomeView({
           <QuickAction
             accent="cyan"
             icon={<Camera className="h-4 w-4" />}
-            title="学习证据"
+            title="学习足迹"
             desc={`${data.studyRecords.length} 条图片 / 备注`}
             onClick={() => onGoRecords(today)}
           />
@@ -397,7 +397,7 @@ export const HomeView = memo(function HomeView({
           <QuickAction
             accent="amber"
             icon={<Repeat2 className="h-4 w-4" />}
-            title="每日习惯"
+            title="习惯管理"
             desc={`${data.recurringPlans.filter((p) => p.isActive).length} 个进行中`}
             onClick={onGoHabits}
           />
@@ -440,9 +440,9 @@ export const HomeView = memo(function HomeView({
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-soft">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-semibold text-slate-950">最近学习证据</h2>
+              <h2 className="text-sm font-semibold text-slate-950">最近学习足迹</h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                图片、备注和关联书籍会单独沉淀在学习记录页。
+                图片、备注和关联书籍会单独沉淀在学习足迹页。
               </p>
             </div>
             <button
@@ -524,7 +524,7 @@ export const HomeView = memo(function HomeView({
           ) : (
             <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/40 px-4 py-8 text-center">
               <BookOpen className="mx-auto h-8 w-8 text-slate-300" />
-              <p className="mt-2 text-sm text-slate-500">还没有学习记录</p>
+              <p className="mt-2 text-sm text-slate-500">还没有学习足迹</p>
               <button
                 className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-slate-950 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
                 onClick={onGoShelf}
