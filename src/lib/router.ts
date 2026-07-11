@@ -1,3 +1,6 @@
+import type { BookPeriodRange } from "../types";
+import type { TimelinePredictionWindow } from "./timeline";
+
 export type ViewId =
   | "home"
   | "today"
@@ -15,6 +18,10 @@ export type RouteState = {
   filterBookId: string | null;
   date: string | null;
   month: string | null;
+  category: string | null;
+  range: BookPeriodRange | null;
+  prediction: TimelinePredictionWindow | null;
+  compose: boolean;
   legacyRecordsPath: boolean;
 };
 
@@ -63,6 +70,10 @@ export function parseRoute(location: Location = window.location): RouteState {
     filterBookId: searchParams.get("bookId"),
     date: searchParams.get("date"),
     month: searchParams.get("month"),
+    category: searchParams.get("category"),
+    range: parsePeriodRange(searchParams.get("range")),
+    prediction: parseTimelinePrediction(searchParams.get("prediction")),
+    compose: searchParams.get("compose") === "1",
     legacyRecordsPath: false,
   };
 
@@ -101,10 +112,26 @@ export function withQuery(
   if (route.filterBookId) params.set("bookId", route.filterBookId);
   if (route.date) params.set("date", route.date);
   if (route.month) params.set("month", route.month);
+  if (route.category) params.set("category", route.category);
+  if (route.range) params.set("range", route.range);
+  if (route.prediction) params.set("prediction", route.prediction);
+  if (route.compose) params.set("compose", "1");
   for (const [key, value] of Object.entries(updates)) {
     if (value) params.set(key, value);
     else params.delete(key);
   }
   const search = params.toString();
   return `${base}${search ? `?${search}` : ""}`;
+}
+
+export function parsePeriodRange(value: string | null): BookPeriodRange | null {
+  if (value === "week" || value === "7d" || value === "month" || value === "30d") {
+    return value;
+  }
+  return null;
+}
+
+export function parseTimelinePrediction(value: string | null): TimelinePredictionWindow | null {
+  if (value === "today" || value === "7d" || value === "30d") return value;
+  return null;
 }

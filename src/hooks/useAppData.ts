@@ -1,5 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { AppData, BookStats, StudyAsset } from "../types";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type {
+  AppData,
+  BookStats,
+  MutationResult,
+  StudyAsset,
+  StudyRecordProgress,
+} from "../types";
 import {
   addBook,
   addDailyPlan,
@@ -17,10 +23,14 @@ import {
   deleteRecurringPlan,
   deleteStudyNote,
   deleteStudyRecord,
+  getReferencedStudyAssetIds,
   getBookStats,
+  setBookTimelineHidden,
   startNewRound,
   toggleDailyPlan,
+  toggleDailyPlanImportant,
   toggleRecurringPlanActive,
+  toggleRecurringPlanImportant,
   toggleRecurringPlanForDate,
   toggleStudyNoteDone,
   unarchiveStudyNote,
@@ -31,7 +41,7 @@ import {
   updateStudyRecord,
   upsertProgressEntry,
 } from "../lib/progress";
-import { loadData, saveData } from "../lib/storage";
+import { loadData, RevisionConflictError, saveData } from "../lib/storage";
 import { monthString, todayString } from "../lib/date";
 import { deleteStudyAsset } from "../lib/assets";
 
@@ -43,13 +53,18 @@ export function useAppData() {
   const [data, setData] = useState<AppData>(() => createEmptyData());
   const [isDataLoaded, setIsDataLoaded] = useState(false);
   const [storageError, setStorageError] = useState<string | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
+  const [pendingSaves, setPendingSaves] = useState(0);
   const [visibleMonth, setVisibleMonth] = useState(() => monthString(today));
   const [selectedBookId, setSelectedBookId] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [editingBookId, setEditingBookId] = useState<string | null>(null);
   const [isExamSettingsOpen, setIsExamSettingsOpen] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
+  const dataRef = useRef(data);
+  const mutationQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const mutationEpochRef = useRef(0);
+  const noticeTimerRef = useRef<number | null>(null);
+  const isSaving = pendingSaves > 0;
 
   useEffect(() => {
     void loadRemoteData();
@@ -65,9 +80,37 @@ export function useAppData() {
     }
   }, [data.books, editingBookId, selectedBookId]);
 
+  const entriesByBook = useMemo(() => {
+    const index = new Map<string, AppData["entries"]>();
+    for (const entry of data.entries) {
+      const bookEntries = index.get(entry.bookId) ?? [];
+      bookEntries.push(entry);
+      index.set(entry.bookId, bookEntries);
+    }
+    return index;
+  }, [data.entries]);
+
+  const goalsByBook = useMemo(() => {
+    const index = new Map<string, AppData["roundGoals"]>();
+    for (const goal of data.roundGoals) {
+      const bookGoals = index.get(goal.bookId) ?? [];
+      bookGoals.push(goal);
+      index.set(goal.bookId, bookGoals);
+    }
+    return index;
+  }, [data.roundGoals]);
+
   const bookStats: BookStats[] = useMemo(
-    () => data.books.map((book) => getBookStats(book, data.entries, today, data.roundGoals)),
-    [data.books, data.entries, data.roundGoals, today],
+    () =>
+      data.books.map((book) =>
+        getBookStats(
+          book,
+          entriesByBook.get(book.id) ?? [],
+          today,
+          goalsByBook.get(book.id) ?? [],
+        ),
+      ),
+    [data.books, entriesByBook, goalsByBook, today],
   );
 
   const selectedBook = useMemo(
@@ -81,14 +124,17 @@ export function useAppData() {
   );
 
   const selectedStats = useMemo(
-    () =>
-      selectedBook ? getBookStats(selectedBook, data.entries, today, data.roundGoals) : null,
-    [selectedBook, data.entries, data.roundGoals, today],
+    () => (selectedBook ? bookStats.find((item) => item.book.id === selectedBook.id) ?? null : null),
+    [bookStats, selectedBook],
   );
 
   function showNotice(type: NoticeType, message: string) {
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
     setNotice({ type, message });
-    window.setTimeout(() => setNotice(null), 3200);
+    noticeTimerRef.current = window.setTimeout(() => {
+      setNotice(null);
+      noticeTimerRef.current = null;
+    }, 3200);
   }
 
   function getStorageErrorMessage(error: unknown): string {
@@ -96,10 +142,12 @@ export function useAppData() {
   }
 
   const loadRemoteData = useCallback(async () => {
+    mutationEpochRef.current += 1;
     setStorageError(null);
     setIsDataLoaded(false);
     try {
       const loaded = await loadData();
+      dataRef.current = loaded;
       setData(loaded);
       setIsDataLoaded(true);
     } catch (error) {
@@ -107,20 +155,57 @@ export function useAppData() {
     }
   }, []);
 
-  async function commitData(nextData: AppData, successMessage?: string): Promise<boolean> {
-    setIsSaving(true);
-    try {
-      await saveData(nextData);
-      setData(nextData);
-      setStorageError(null);
-      if (successMessage) showNotice("success", successMessage);
-      return true;
-    } catch (error) {
-      showNotice("error", getStorageErrorMessage(error));
-      return false;
-    } finally {
-      setIsSaving(false);
-    }
+  type MutationBuilder = (current: AppData) => AppData | MutationResult;
+
+  function commitMutation(
+    build: MutationBuilder,
+    successMessage?: string,
+  ): Promise<boolean> {
+    const epoch = mutationEpochRef.current;
+    setPendingSaves((count) => count + 1);
+
+    const execute = async (): Promise<boolean> => {
+      if (epoch !== mutationEpochRef.current) return false;
+      const built = build(dataRef.current);
+      if ("ok" in built) {
+        if (!built.ok) {
+          showNotice("error", built.message);
+          return false;
+        }
+      }
+      const nextData = "ok" in built ? built.data : built;
+
+      try {
+        const saved = await saveData(nextData);
+        if (epoch !== mutationEpochRef.current) return false;
+        dataRef.current = saved;
+        setData(saved);
+        setStorageError(null);
+        if (successMessage) showNotice("success", successMessage);
+        return true;
+      } catch (error) {
+        if (error instanceof RevisionConflictError) {
+          mutationEpochRef.current += 1;
+          try {
+            const loaded = await loadData();
+            dataRef.current = loaded;
+            setData(loaded);
+            setStorageError(null);
+          } catch (reloadError) {
+            setStorageError(getStorageErrorMessage(reloadError));
+          }
+        }
+        showNotice("error", getStorageErrorMessage(error));
+        return false;
+      }
+    };
+
+    const result = mutationQueueRef.current.then(execute, execute);
+    mutationQueueRef.current = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result.finally(() => setPendingSaves((count) => Math.max(0, count - 1)));
   }
 
   const handleAddBook = useCallback(
@@ -129,22 +214,26 @@ export function useAppData() {
       totalPages: number,
       category?: string | null,
       deadline?: string | null,
-    ): Promise<boolean> => {
-      const result = addBook(data, title, totalPages, category ?? null, deadline ?? null);
-      if (!result.ok) {
-        showNotice("error", result.message);
-        return false;
-      }
-      const newBook = result.data.books.at(-1);
-      const saved = await commitData(result.data, "已添加新的学习项目。");
-      if (saved) {
-        setSelectedBookId(newBook?.id ?? null);
-        setSelectedDate(null);
-      }
-      return saved;
+    ): Promise<string | null> => {
+      let addedBookId: string | null = null;
+      const saved = await commitMutation(
+        (current) => {
+          const result = addBook(
+            current,
+            title,
+            totalPages,
+            category ?? null,
+            deadline ?? null,
+          );
+          if (result.ok) addedBookId = result.data.books.at(-1)?.id ?? null;
+          return result;
+        },
+        "已添加新的学习项目。",
+      );
+      return saved ? addedBookId : null;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [],
   );
 
   const handleUpdateBook = useCallback(
@@ -154,25 +243,50 @@ export function useAppData() {
       totalPages: number,
       category?: string | null,
       deadline?: string | null,
+      predictionPaused?: boolean,
+      timelineHidden?: boolean,
     ): Promise<boolean> => {
-      const result = updateBook(data, bookId, title, totalPages, category ?? null, deadline ?? null);
-      if (!result.ok) {
-        showNotice("error", result.message);
-        return false;
-      }
-      const saved = await commitData(result.data, "书籍信息已更新。");
+      const saved = await commitMutation(
+        (current) =>
+          updateBook(
+            current,
+            bookId,
+            title,
+            totalPages,
+            category ?? null,
+            deadline ?? null,
+            predictionPaused,
+            timelineHidden,
+          ),
+        "书籍信息已更新。",
+      );
       if (saved) setEditingBookId(null);
       return saved;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [],
+  );
+
+  const handleSetBookTimelineHidden = useCallback(
+    async (bookId: string, timelineHidden: boolean): Promise<boolean> => {
+      const saved = await commitMutation(
+        (current) => setBookTimelineHidden(current, bookId, timelineHidden),
+        timelineHidden ? "已从时间轴隐藏。" : "已恢复到时间轴。",
+      );
+      return saved;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
   );
 
   const handleDeleteBook = useCallback(
     async (bookId: string) => {
-      const book = data.books.find((b) => b.id === bookId);
+      const book = dataRef.current.books.find((b) => b.id === bookId);
       if (!book || !window.confirm(`删除「${book.title}」及其所有进度记录？`)) return;
-      const saved = await commitData(deleteBook(data, bookId), "已删除学习项目。");
+      const saved = await commitMutation(
+        (current) => deleteBook(current, bookId),
+        "已删除学习项目。",
+      );
       if (saved) {
         setSelectedBookId(null);
         setSelectedDate(null);
@@ -180,7 +294,7 @@ export function useAppData() {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [],
   );
 
   const handleUpdateExamCountdown = useCallback(
@@ -194,16 +308,18 @@ export function useAppData() {
         showNotice("error", "请选择考试日期。");
         return false;
       }
-      const nextData: AppData = {
-        ...data,
-        examCountdown: { title: trimmed, targetDate, updatedAt: new Date().toISOString() },
-      };
-      const saved = await commitData(nextData, "考研倒计时已更新。");
+      const saved = await commitMutation(
+        (current) => ({
+          ...current,
+          examCountdown: { title: trimmed, targetDate, updatedAt: new Date().toISOString() },
+        }),
+        "考研倒计时已更新。",
+      );
       if (saved) setIsExamSettingsOpen(false);
       return saved;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [],
   );
 
   const handleSaveProgress = useCallback(
@@ -213,38 +329,37 @@ export function useAppData() {
       page: number,
       manualDailyPages?: number | null,
     ): Promise<boolean> => {
-      const result = upsertProgressEntry(data, bookId, date, page, manualDailyPages);
-      if (!result.ok) {
-        showNotice("error", result.message);
-        return false;
-      }
-      const saved = await commitData(result.data, "进度已保存，预测日期已刷新。");
+      const saved = await commitMutation(
+        (current) => upsertProgressEntry(current, bookId, date, page, manualDailyPages),
+        "进度已保存，预测日期已刷新。",
+      );
       if (saved) setVisibleMonth(monthString(date));
       return saved;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [],
   );
 
   const handleDeleteProgress = useCallback(
     async (entryId: string) => {
-      await commitData(deleteProgressEntry(data, entryId), "记录已删除。");
+      await commitMutation(
+        (current) => deleteProgressEntry(current, entryId),
+        "记录已删除。",
+      );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [],
   );
 
   const handleStartNewRound = useCallback(
     async (bookId: string, deadline?: string | null): Promise<boolean> => {
-      const result = startNewRound(data, bookId, deadline ?? null);
-      if (!result.ok) {
-        showNotice("error", result.message);
-        return false;
-      }
-      return commitData(result.data, "已开启新一轮复习，进度从 0 开始。");
+      return commitMutation(
+        (current) => startNewRound(current, bookId, deadline ?? null),
+        "已开启新一轮复习，进度从 0 开始。",
+      );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [],
   );
 
   const handleAddStudyRecord = useCallback(
@@ -256,34 +371,42 @@ export function useAppData() {
       dailyPlanId: string | null,
       recurringPlanId: string | null,
       assets: StudyAsset[],
+      progress?: StudyRecordProgress | null,
     ): Promise<boolean> => {
-      const dataWithAssets = addStudyAssets(data, assets);
-      const result = addStudyRecord(
-        dataWithAssets,
-        date,
-        title,
-        note,
-        bookId,
-        dailyPlanId,
-        recurringPlanId,
-        assets.map((asset) => asset.id),
-      );
-      if (!result.ok) {
-        showNotice("error", result.message);
-        await Promise.allSettled(assets.map((asset) => deleteStudyAsset(asset.id)));
-        return false;
-      }
-      let nextData = result.data;
-      nextData = completeDailyPlan(nextData, dailyPlanId);
-      nextData = completeRecurringPlanForDate(nextData, recurringPlanId, date);
-      const saved = await commitData(nextData, "学习足迹已保存。");
+      const saved = await commitMutation((current) => {
+        let nextData = addStudyAssets(current, assets);
+        if (progress) {
+          const progressResult = upsertProgressEntry(
+            nextData,
+            progress.bookId,
+            date,
+            progress.page,
+            progress.manualDailyPages,
+          );
+          if (!progressResult.ok) return progressResult;
+          nextData = progressResult.data;
+        }
+        const result = addStudyRecord(
+          nextData,
+          date,
+          title,
+          note,
+          bookId,
+          dailyPlanId,
+          recurringPlanId,
+          assets.map((asset) => asset.id),
+        );
+        if (!result.ok) return result;
+        nextData = completeDailyPlan(result.data, dailyPlanId);
+        return completeRecurringPlanForDate(nextData, recurringPlanId, date);
+      }, "学习足迹已保存。");
       if (!saved) {
         await Promise.allSettled(assets.map((asset) => deleteStudyAsset(asset.id)));
       }
       return saved;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [],
   );
 
   const handleUpdateStudyRecord = useCallback(
@@ -294,131 +417,180 @@ export function useAppData() {
       bookId: string | null,
       dailyPlanId: string | null,
       recurringPlanId: string | null,
+      assetIds?: string[],
+      assets: StudyAsset[] = [],
+      progress?: StudyRecordProgress | null,
     ): Promise<boolean> => {
-      const result = updateStudyRecord(
-        data,
-        recordId,
-        title,
-        note,
-        bookId,
-        dailyPlanId,
-        recurringPlanId,
-      );
-      if (!result.ok) {
-        showNotice("error", result.message);
-        return false;
+      const saved = await commitMutation((current) => {
+        const record = current.studyRecords.find((item) => item.id === recordId);
+        let nextData = addStudyAssets(current, assets);
+        if (progress) {
+          const progressResult = upsertProgressEntry(
+            nextData,
+            progress.bookId,
+            record?.date ?? today,
+            progress.page,
+            progress.manualDailyPages,
+          );
+          if (!progressResult.ok) return progressResult;
+          nextData = progressResult.data;
+        }
+        const result = updateStudyRecord(
+          nextData,
+          recordId,
+          title,
+          note,
+          bookId,
+          dailyPlanId,
+          recurringPlanId,
+          assetIds,
+        );
+        if (!result.ok) return result;
+        nextData = completeDailyPlan(result.data, dailyPlanId);
+        nextData = completeRecurringPlanForDate(
+          nextData,
+          recurringPlanId,
+          record?.date ?? today,
+        );
+        const referencedAssetIds = getReferencedStudyAssetIds(nextData);
+        const removedAssetIds =
+          record?.assetIds.filter((assetId) => !referencedAssetIds.has(assetId)) ?? [];
+        return removedAssetIds.length > 0
+          ? {
+              ...nextData,
+              studyAssets: nextData.studyAssets.filter(
+                (asset) => !removedAssetIds.includes(asset.id),
+              ),
+            }
+          : nextData;
+      }, "学习足迹已更新。");
+      if (!saved) {
+        await Promise.allSettled(assets.map((asset) => deleteStudyAsset(asset.id)));
       }
-      const record = data.studyRecords.find((item) => item.id === recordId);
-      let nextData = result.data;
-      nextData = completeDailyPlan(nextData, dailyPlanId);
-      nextData = completeRecurringPlanForDate(nextData, recurringPlanId, record?.date ?? today);
-      return commitData(nextData, "学习足迹已更新。");
+      return saved;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [today],
   );
 
   const handleDeleteStudyRecord = useCallback(
     async (recordId: string) => {
-      const record = data.studyRecords.find((item) => item.id === recordId);
+      const record = dataRef.current.studyRecords.find((item) => item.id === recordId);
       if (!record) return;
       if (!window.confirm("删除这条学习足迹和只属于它的图片？")) return;
-
-      const remainingAssetIds = new Set(
-        data.studyRecords
-          .filter((item) => item.id !== recordId)
-          .flatMap((item) => item.assetIds),
+      await commitMutation(
+        (current) => deleteStudyRecord(current, recordId),
+        "学习足迹已删除。",
       );
-      const orphanAssetIds = record.assetIds.filter((assetId) => !remainingAssetIds.has(assetId));
-      await Promise.allSettled(orphanAssetIds.map((assetId) => deleteStudyAsset(assetId)));
-      await commitData(deleteStudyRecord(data, recordId), "学习足迹已删除。");
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [],
   );
 
   const handleAddDailyPlan = useCallback(
     async (date: string, title: string, bookId: string | null): Promise<boolean> => {
-      const result = addDailyPlan(data, date, title, bookId);
-      if (!result.ok) {
-        showNotice("error", result.message);
-        return false;
-      }
-      return commitData(result.data, "日常计划已添加。");
+      return commitMutation(
+        (current) => addDailyPlan(current, date, title, bookId),
+        "日常计划已添加。",
+      );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [],
   );
 
   const handleUpdateDailyPlan = useCallback(
     async (planId: string, title: string, bookId: string | null): Promise<boolean> => {
-      const result = updateDailyPlan(data, planId, title, bookId);
-      if (!result.ok) {
-        showNotice("error", result.message);
-        return false;
-      }
-      return commitData(result.data, "日常计划已更新。");
+      return commitMutation(
+        (current) => updateDailyPlan(current, planId, title, bookId),
+        "日常计划已更新。",
+      );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [],
   );
 
   const handleToggleDailyPlan = useCallback(
     async (planId: string) => {
-      await commitData(toggleDailyPlan(data, planId));
+      await commitMutation((current) => toggleDailyPlan(current, planId));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [],
+  );
+
+  const handleToggleDailyPlanImportant = useCallback(
+    async (planId: string) => {
+      await commitMutation(
+        (current) => toggleDailyPlanImportant(current, planId),
+        "计划星标已更新。",
+      );
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
   );
 
   const handleDeleteDailyPlan = useCallback(
     async (planId: string) => {
-      await commitData(deleteDailyPlan(data, planId), "日常计划已删除。");
+      const plan = dataRef.current.dailyPlans.find((item) => item.id === planId);
+      if (!plan || !window.confirm(`删除日常计划「${plan.title}」？`)) return;
+      await commitMutation(
+        (current) => deleteDailyPlan(current, planId),
+        "日常计划已删除。",
+      );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [],
   );
 
   const handleAddRecurringPlan = useCallback(
     async (title: string, bookId: string | null): Promise<boolean> => {
-      const result = addRecurringPlan(data, title, bookId, today);
-      if (!result.ok) {
-        showNotice("error", result.message);
-        return false;
-      }
-      return commitData(result.data, "每日习惯已添加。");
+      return commitMutation(
+        (current) => addRecurringPlan(current, title, bookId, today),
+        "每日习惯已添加。",
+      );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data, today],
+    [today],
   );
 
   const handleUpdateRecurringPlan = useCallback(
     async (planId: string, title: string, bookId: string | null): Promise<boolean> => {
-      const result = updateRecurringPlan(data, planId, title, bookId);
-      if (!result.ok) {
-        showNotice("error", result.message);
-        return false;
-      }
-      return commitData(result.data, "每日习惯已更新。");
+      return commitMutation(
+        (current) => updateRecurringPlan(current, planId, title, bookId),
+        "每日习惯已更新。",
+      );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [],
   );
 
   const handleToggleRecurringPlanActive = useCallback(
     async (planId: string) => {
-      await commitData(toggleRecurringPlanActive(data, planId), "每日习惯状态已更新。");
+      await commitMutation(
+        (current) => toggleRecurringPlanActive(current, planId),
+        "每日习惯状态已更新。",
+      );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [],
+  );
+
+  const handleToggleRecurringPlanImportant = useCallback(
+    async (planId: string) => {
+      await commitMutation(
+        (current) => toggleRecurringPlanImportant(current, planId),
+        "习惯星标已更新。",
+      );
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
   );
 
   const handleToggleRecurringPlanForDate = useCallback(
     async (planId: string, date: string) => {
-      await commitData(toggleRecurringPlanForDate(data, planId, date));
+      await commitMutation((current) => toggleRecurringPlanForDate(current, planId, date));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [],
   );
 
   const handleAddStudyNote = useCallback(
@@ -427,16 +599,29 @@ export function useAppData() {
       body: string,
       colorIndex?: number,
       dueDate?: string | null,
+      bookId?: string | null,
+      assets: StudyAsset[] = [],
     ): Promise<boolean> => {
-      const result = addStudyNote(data, title, body, colorIndex, dueDate);
-      if (!result.ok) {
-        showNotice("error", result.message);
-        return false;
+      const saved = await commitMutation(
+        (current) =>
+          addStudyNote(
+            addStudyAssets(current, assets),
+            title,
+            body,
+            colorIndex,
+            dueDate,
+            bookId ?? null,
+            assets.map((asset) => asset.id),
+          ),
+        "复习便签已添加。",
+      );
+      if (!saved) {
+        await Promise.allSettled(assets.map((asset) => deleteStudyAsset(asset.id)));
       }
-      return commitData(result.data, "复习便签已添加。");
+      return saved;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [],
   );
 
   const handleUpdateStudyNote = useCallback(
@@ -446,53 +631,95 @@ export function useAppData() {
       body: string,
       colorIndex: number,
       dueDate?: string | null,
+      bookId?: string | null,
+      assetIds?: string[],
+      assets: StudyAsset[] = [],
     ): Promise<boolean> => {
-      const result = updateStudyNote(data, noteId, title, body, colorIndex, dueDate);
-      if (!result.ok) {
-        showNotice("error", result.message);
-        return false;
+      const saved = await commitMutation((current) => {
+        const note = current.notes.find((item) => item.id === noteId);
+        const nextDataWithAssets = addStudyAssets(current, assets);
+        const nextAssetIds = [
+          ...(assetIds ?? note?.assetIds ?? []),
+          ...assets.map((asset) => asset.id),
+        ];
+        const result = updateStudyNote(
+          nextDataWithAssets,
+          noteId,
+          title,
+          body,
+          colorIndex,
+          dueDate,
+          bookId ?? null,
+          nextAssetIds,
+        );
+        if (!result.ok) return result;
+        const referencedAssetIds = getReferencedStudyAssetIds(result.data);
+        const removedAssetIds =
+          note?.assetIds.filter((assetId) => !referencedAssetIds.has(assetId)) ?? [];
+        return removedAssetIds.length > 0
+          ? {
+              ...result.data,
+              studyAssets: result.data.studyAssets.filter(
+                (asset) => !removedAssetIds.includes(asset.id),
+              ),
+            }
+          : result.data;
+      }, "复习便签已更新。");
+      if (!saved) {
+        await Promise.allSettled(assets.map((asset) => deleteStudyAsset(asset.id)));
       }
-      return commitData(result.data, "复习便签已更新。");
+      return saved;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [],
   );
 
   const handleToggleStudyNoteDone = useCallback(
     async (noteId: string) => {
-      await commitData(toggleStudyNoteDone(data, noteId));
+      await commitMutation((current) => toggleStudyNoteDone(current, noteId));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [],
   );
 
   const handleArchiveStudyNote = useCallback(
     async (noteId: string) => {
-      await commitData(archiveStudyNote(data, noteId), "便签已归档。");
+      await commitMutation(
+        (current) => archiveStudyNote(current, noteId),
+        "便签已归档。",
+      );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [],
   );
 
   const handleUnarchiveStudyNote = useCallback(
     async (noteId: string) => {
-      await commitData(unarchiveStudyNote(data, noteId), "便签已恢复到主列表。");
+      await commitMutation(
+        (current) => unarchiveStudyNote(current, noteId),
+        "便签已恢复到主列表。",
+      );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [],
   );
 
   const handleDeleteStudyNote = useCallback(
     async (noteId: string) => {
-      await commitData(deleteStudyNote(data, noteId), "复习便签已删除。");
+      const note = dataRef.current.notes.find((item) => item.id === noteId);
+      if (!note || !window.confirm(`删除便签「${note.title}」？此操作无法恢复。`)) return;
+      await commitMutation(
+        (current) => deleteStudyNote(current, noteId),
+        "复习便签已删除。",
+      );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [],
   );
 
   const handleDeleteRecurringPlan = useCallback(
     async (planId: string) => {
-      const plan = data.recurringPlans.find((p) => p.id === planId);
+      const plan = dataRef.current.recurringPlans.find((p) => p.id === planId);
       if (!plan) return;
       if (
         !window.confirm(
@@ -501,10 +728,13 @@ export function useAppData() {
       ) {
         return;
       }
-      await commitData(deleteRecurringPlan(data, planId), "每日习惯已删除。");
+      await commitMutation(
+        (current) => deleteRecurringPlan(current, planId),
+        "每日习惯已删除。",
+      );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data],
+    [],
   );
 
   const openBookDetail = useCallback((bookId: string) => {
@@ -546,6 +776,7 @@ export function useAppData() {
     closeBookEditor,
     handleAddBook,
     handleUpdateBook,
+    handleSetBookTimelineHidden,
     handleDeleteBook,
     handleUpdateExamCountdown,
     handleSaveProgress,
@@ -557,10 +788,12 @@ export function useAppData() {
     handleAddDailyPlan,
     handleUpdateDailyPlan,
     handleToggleDailyPlan,
+    handleToggleDailyPlanImportant,
     handleDeleteDailyPlan,
     handleAddRecurringPlan,
     handleUpdateRecurringPlan,
     handleToggleRecurringPlanActive,
+    handleToggleRecurringPlanImportant,
     handleToggleRecurringPlanForDate,
     handleAddStudyNote,
     handleUpdateStudyNote,

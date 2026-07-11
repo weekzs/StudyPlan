@@ -8,7 +8,7 @@ import {
   Repeat2,
   TrendingUp,
 } from "lucide-react";
-import { memo } from "react";
+import { memo, useEffect, useRef } from "react";
 import { buildHref, VIEW_PATHS, type ViewId } from "../lib/router";
 
 const TABS: {
@@ -113,8 +113,34 @@ export const SectionNav = memo(function SectionNav({
   today,
   activeDate = null,
 }: Props) {
+  const navRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const nav = navRef.current;
+    const activeTab = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!nav || !activeTab || nav.scrollWidth <= nav.clientWidth) return;
+
+    const navBounds = nav.getBoundingClientRect();
+    const activeBounds = activeTab.getBoundingClientRect();
+    const isOutsideViewport =
+      activeBounds.left < navBounds.left || activeBounds.right > navBounds.right;
+    if (!isOutsideViewport) return;
+
+    activeTab.scrollIntoView({
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "auto"
+        : "smooth",
+      block: "nearest",
+      inline: "center",
+    });
+  }, [active, activeDate, today]);
+
   return (
-    <nav aria-label="主导航" className="flex items-center gap-1 overflow-x-auto py-2">
+    <nav
+      aria-label="主导航"
+      className="flex items-center gap-1 overflow-x-auto overscroll-x-contain py-2"
+      ref={navRef}
+    >
       {TABS.map((tab) => {
         const Icon = tab.icon;
         const isActive =
@@ -140,12 +166,12 @@ export const SectionNav = memo(function SectionNav({
               onNavigate(href);
             }}
             aria-current={isActive ? "page" : undefined}
-            className={`group inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition ${
+            className={`group inline-flex min-h-11 shrink-0 scroll-mx-3 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition ${
               isActive ? ACTIVE_HUES[tab.hue] : `text-slate-600 ${HOVER_HUES[tab.hue]}`
             }`}
             title={tab.description}
           >
-            <Icon className="h-4 w-4" />
+            <Icon aria-hidden="true" className="h-4 w-4" />
             {tab.label}
             {badge ? (
               <span

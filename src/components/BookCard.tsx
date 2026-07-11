@@ -44,7 +44,7 @@ export const BookCard = memo(function BookCard({ stats, onEdit, onOpen }: Props)
     <article className="float-card group relative overflow-hidden rounded-xl border border-slate-200/80 bg-white px-4 py-3.5 shadow-soft transition hover:border-slate-300">
       {/* 左侧色条 */}
       <div
-        className="absolute left-0 top-0 h-full w-1 transition-all duration-300 group-hover:w-1.5"
+        className="absolute left-0 top-0 h-full w-1 transition-[width] duration-300 group-hover:w-1.5"
         style={{ backgroundColor: color.solid }}
       />
 
@@ -116,7 +116,7 @@ export const BookCard = memo(function BookCard({ stats, onEdit, onOpen }: Props)
           ) : null}
           <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-100">
             <div
-              className="progress-shimmer relative h-full rounded-full transition-all duration-700 ease-out"
+              className="progress-shimmer relative h-full rounded-full transition-[width] duration-700 ease-out"
               style={{ width: `${stats.progressPercent}%`, backgroundColor: color.solid }}
             />
           </div>

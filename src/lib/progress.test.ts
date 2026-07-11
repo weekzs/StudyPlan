@@ -11,19 +11,24 @@ import {
   completeRecurringPlanForDate,
   createEmptyData,
   deleteDailyPlan,
+  deleteProgressEntry,
   deleteRecurringPlan,
   deleteStudyRecord,
   deleteStudyNote,
   getActiveRecurringPlansForDate,
+  getBookPeriodStats,
   getBookStats,
   getPlansForDate,
   getRecurringPlanLog,
   startNewRound,
   toggleDailyPlan,
+  toggleDailyPlanImportant,
   toggleRecurringPlanActive,
+  toggleRecurringPlanImportant,
   toggleRecurringPlanForDate,
   toggleStudyNoteDone,
   updateDailyPlan,
+  updateBook,
   updateRecurringPlan,
   updateStudyNote,
   updateStudyRecord,
@@ -60,6 +65,30 @@ describe("progress logic", () => {
     expect(stats.completionDate).toBe("2026-05-29");
   });
 
+  it("can pause completion prediction without changing reading progress", () => {
+    let data = save(seedBook(300), "2026-05-20", 30);
+    const updated = updateBook(
+      data,
+      data.books[0].id,
+      data.books[0].title,
+      data.books[0].totalPages,
+      data.books[0].category ?? null,
+      null,
+      true,
+    );
+    expect(updated.ok).toBe(true);
+    if (!updated.ok) return;
+
+    data = updated.data;
+    const stats = getBookStats(data.books[0], data.entries, "2026-05-20");
+
+    expect(stats.predictionPaused).toBe(true);
+    expect(stats.currentPage).toBe(30);
+    expect(stats.todayPages).toBe(30);
+    expect(stats.projectedDays).toBeNull();
+    expect(stats.completionDate).toBeNull();
+  });
+
   it("uses the previous record to calculate the new day speed", () => {
     let data = save(seedBook(300), "2026-05-20", 30);
     data = save(data, "2026-05-21", 55);
@@ -94,6 +123,112 @@ describe("progress logic", () => {
     expect(entry.baselinePage).toBe(6);
     expect(stats.remainingPages).toBe(293);
     expect(stats.projectedDays).toBe(293);
+  });
+
+  it("can append a study-session increment to an existing day entry", () => {
+    let data = save(seedBook(300), "2026-06-02", 12);
+    data = save(data, "2026-06-03", 16, 4);
+
+    const book = data.books[0];
+    const appended = upsertProgressEntry(data, book.id, "2026-06-03", 20, 8);
+    expect(appended.ok).toBe(true);
+    if (!appended.ok) return;
+
+    const entry = appended.data.entries.find((item) => item.date === "2026-06-03");
+    expect(appended.data.entries).toHaveLength(2);
+    expect(entry?.page).toBe(20);
+    expect(entry?.dailyPages).toBe(8);
+    expect(entry?.baselinePage).toBe(12);
+  });
+
+  it("reflows later pages when a missed middle-day increment is backfilled", () => {
+    let data = save(seedBook(100), "2026-06-04", 22, 6);
+    data = save(data, "2026-06-05", 28, 6);
+    data = save(data, "2026-06-08", 29);
+    data = save(data, "2026-06-09", 31);
+    data = save(data, "2026-06-10", 34);
+
+    data = save(data, "2026-06-06", 33, 5);
+
+    const byDate = new Map(data.entries.map((entry) => [entry.date, entry]));
+    expect(byDate.get("2026-06-06")?.dailyPages).toBe(5);
+    expect(byDate.get("2026-06-08")?.dailyPages).toBe(1);
+    expect(byDate.get("2026-06-08")?.page).toBe(34);
+    expect(byDate.get("2026-06-09")?.dailyPages).toBe(2);
+    expect(byDate.get("2026-06-09")?.page).toBe(36);
+    expect(byDate.get("2026-06-10")?.dailyPages).toBe(3);
+    expect(byDate.get("2026-06-10")?.page).toBe(39);
+  });
+
+  it("reflows later pages after deleting a historical entry", () => {
+    let data = save(seedBook(100), "2026-06-04", 22, 6);
+    data = save(data, "2026-06-05", 28, 6);
+    data = save(data, "2026-06-06", 33, 5);
+    data = save(data, "2026-06-08", 34);
+
+    const removed = data.entries.find((entry) => entry.date === "2026-06-06");
+    expect(removed).toBeTruthy();
+    if (!removed) return;
+
+    data = deleteProgressEntry(data, removed.id);
+    const entry = data.entries.find((item) => item.date === "2026-06-08");
+    expect(entry?.dailyPages).toBe(1);
+    expect(entry?.page).toBe(29);
+    expect(entry?.baselinePage).toBe(28);
+  });
+
+  it("rejects a backfill that would push later pages beyond total pages", () => {
+    let data = save(seedBook(35), "2026-06-04", 22, 6);
+    data = save(data, "2026-06-05", 28, 6);
+    data = save(data, "2026-06-08", 34);
+    const book = data.books[0];
+
+    const result = upsertProgressEntry(data, book.id, "2026-06-06", 33, 5);
+
+    expect(result.ok).toBe(false);
+  });
+
+  it("summarizes book progress, plans, and records for a period", () => {
+    let data = seedBook(300);
+    const book = data.books[0];
+    data = save(data, "2026-05-29", 20);
+    data = save(data, "2026-06-01", 35);
+    data = save(data, "2026-06-03", 50);
+
+    const planAdded = addDailyPlan(data, "2026-06-03", "整理高数错题", book.id);
+    expect(planAdded.ok).toBe(true);
+    if (!planAdded.ok) return;
+    data = toggleDailyPlan(planAdded.data, planAdded.data.dailyPlans[0].id);
+
+    const habitAdded = addRecurringPlan(data, "高数例题", book.id, "2026-06-01");
+    expect(habitAdded.ok).toBe(true);
+    if (!habitAdded.ok) return;
+    data = toggleRecurringPlanForDate(habitAdded.data, habitAdded.data.recurringPlans[0].id, "2026-06-02");
+
+    const recordAdded = addStudyRecord(
+      data,
+      "2026-06-03",
+      "高数复盘",
+      "",
+      book.id,
+      null,
+      null,
+      [],
+    );
+    expect(recordAdded.ok).toBe(true);
+    if (!recordAdded.ok) return;
+    data = recordAdded.data;
+
+    const period = getBookPeriodStats(data, book.id, "7d", "2026-06-04");
+
+    expect(period.startDate).toBe("2026-05-29");
+    expect(period.endDate).toBe("2026-06-04");
+    expect(period.totalPages).toBe(50);
+    expect(period.activeDays).toBe(3);
+    expect(period.donePlans).toBe(2);
+    expect(period.totalPlans).toBe(5);
+    expect(period.planCompletionPercent).toBe(40);
+    expect(period.recordCount).toBe(1);
   });
 
   it("calculates required daily pages from the current round deadline", () => {
@@ -135,9 +270,13 @@ describe("progress logic", () => {
     expect(plan.title).toBe("背单词 100 个");
     expect(plan.bookId).toBe(book.id);
     expect(plan.isDone).toBe(false);
+    expect(plan.isImportant).toBe(false);
 
     data = toggleDailyPlan(data, plan.id);
     expect(data.dailyPlans[0].isDone).toBe(true);
+
+    data = toggleDailyPlanImportant(data, plan.id);
+    expect(data.dailyPlans[0].isImportant).toBe(true);
 
     const updated = updateDailyPlan(data, plan.id, "背单词 150 个", null);
     expect(updated.ok).toBe(true);
@@ -183,6 +322,7 @@ describe("progress logic", () => {
       "背英语单词 100 个",
     );
     expect(getActiveRecurringPlansForDate(data.recurringPlans, "2026-05-21")[0].id).toBe(habit.id);
+    expect(data.recurringPlans[0].isImportant).toBe(false);
 
     data = toggleRecurringPlanForDate(data, habit.id, "2026-05-20");
 
@@ -196,6 +336,9 @@ describe("progress logic", () => {
     data = updated.data;
     expect(data.recurringPlans[0].title).toBe("背单词复盘");
     expect(data.recurringPlans[0].bookId).toBeNull();
+
+    data = toggleRecurringPlanImportant(data, habit.id);
+    expect(data.recurringPlans[0].isImportant).toBe(true);
 
     data = toggleRecurringPlanActive(data, habit.id, "2026-05-22");
     expect(getActiveRecurringPlansForDate(data.recurringPlans, "2026-05-22")).toHaveLength(0);
@@ -309,6 +452,56 @@ describe("progress logic", () => {
     data = deleteStudyRecord(data, record.id);
     expect(data.studyRecords).toHaveLength(0);
     expect(data.studyAssets).toHaveLength(0);
+  });
+
+  it("updates study record image lists", () => {
+    let data = seedBook(300);
+    data = addStudyAssets(data, [
+      {
+        id: "asset_1",
+        originalName: "before.png",
+        mimeType: "image/png",
+        size: 1024,
+        extension: "png",
+        originalPath: "uploads/2026-06/asset_1.png",
+        thumbPath: "uploads/2026-06/asset_1.thumb.jpg",
+        createdAt: "2026-06-10T00:00:00.000Z",
+      },
+      {
+        id: "asset_2",
+        originalName: "after.png",
+        mimeType: "image/png",
+        size: 2048,
+        extension: "png",
+        originalPath: "uploads/2026-06/asset_2.png",
+        thumbPath: "uploads/2026-06/asset_2.thumb.jpg",
+        createdAt: "2026-06-10T00:01:00.000Z",
+      },
+    ]);
+
+    const added = addStudyRecord(data, "2026-06-10", "代码机试", "", null, null, null, [
+      "asset_1",
+    ]);
+    expect(added.ok).toBe(true);
+    if (!added.ok) return;
+
+    data = added.data;
+    const updated = updateStudyRecord(
+      data,
+      data.studyRecords[0].id,
+      "",
+      "",
+      null,
+      null,
+      null,
+      ["asset_2"],
+    );
+
+    expect(updated.ok).toBe(true);
+    if (!updated.ok) return;
+    expect(updated.data.studyRecords[0].title).toBe("学习足迹");
+    expect(updated.data.studyRecords[0].note).toBe("");
+    expect(updated.data.studyRecords[0].assetIds).toEqual(["asset_2"]);
   });
 
   it("supports starting a new review round after completing the current one", () => {

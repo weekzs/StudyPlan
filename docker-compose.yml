@@ -5,6 +5,7 @@ services:
     environment:
       DATA_FILE: /data/study-plan-data.json
       HOST: 0.0.0.0
+      MAX_DATA_BODY_MB: ${MAX_DATA_BODY_MB:-16}
       PORT: 80
     ports:
       - "127.0.0.1:50808:80"

@@ -2,6 +2,8 @@ import type {
   AppData,
   Book,
   BookRound,
+  BookPeriodRange,
+  BookPeriodStats,
   BookStats,
   DailyPlan,
   ExamCountdown,
@@ -16,7 +18,7 @@ import type {
   StudyRecord,
   StudySummary,
 } from "../types";
-import { addDays, daysUntil, todayString } from "./date";
+import { addDays, daysBetween, daysUntil, startOfMonth, startOfWeek, todayString } from "./date";
 
 export const BOOK_COLORS = [
   { name: "青绿", solid: "#159A74", soft: "#E4F7EF", text: "#0D6F54", border: "#8CD8BE" },
@@ -38,7 +40,8 @@ export const NOTE_COLORS = [
 
 export function createEmptyData(): AppData {
   return {
-    version: 6,
+    version: 10,
+    revision: 0,
     books: [],
     entries: [],
     examCountdown: createDefaultExamCountdown(),
@@ -317,7 +320,9 @@ export function getBookStats(
     : null;
   const todayPages = todayEntry?.dailyPages ?? 0;
   const projectedDays =
-    !isComplete && todayPages > 0 ? Math.ceil(remainingPages / todayPages) : null;
+    !isComplete && !book.predictionPaused && todayPages > 0
+      ? Math.ceil(remainingPages / todayPages)
+      : null;
   const completionDate = isComplete
     ? actualCompletionDate
     : projectedDays !== null
@@ -360,6 +365,7 @@ export function getBookStats(
     todayEntry,
     latestEntry,
     isComplete,
+    predictionPaused: Boolean(book.predictionPaused),
     projectedDays,
     completionDate,
     completionKind: isComplete ? "actual" : completionDate ? "projected" : null,
@@ -371,6 +377,93 @@ export function getBookStats(
     daysToDeadline,
     dailyRequiredPages,
     deadlineStatus,
+  };
+}
+
+export function getBookPeriodStats(
+  data: AppData,
+  bookId: string,
+  range: BookPeriodRange,
+  today = todayString(),
+): BookPeriodStats {
+  const book = data.books.find((item) => item.id === bookId);
+  const endDate = today;
+  const startDate =
+    range === "week"
+      ? startOfWeek(today)
+      : range === "month"
+        ? startOfMonth(today)
+        : addDays(today, range === "7d" ? -6 : -29);
+  const dayCount = daysBetween(startDate, endDate) + 1;
+  const dates = Array.from({ length: dayCount }, (_, index) => addDays(startDate, index));
+  const currentRound = Math.max(1, book?.currentRound ?? 1);
+  const entriesByDate = new Map<string, ProgressEntry[]>();
+  for (const entry of data.entries) {
+    if (entry.bookId !== bookId || entry.round !== currentRound) continue;
+    if (entry.date < startDate || entry.date > endDate) continue;
+    const list = entriesByDate.get(entry.date) ?? [];
+    list.push(entry);
+    entriesByDate.set(entry.date, list);
+  }
+
+  const dailyPlansByDate = new Map<string, DailyPlan[]>();
+  for (const plan of data.dailyPlans) {
+    if (plan.bookId !== bookId) continue;
+    if (plan.date < startDate || plan.date > endDate) continue;
+    const list = dailyPlansByDate.get(plan.date) ?? [];
+    list.push(plan);
+    dailyPlansByDate.set(plan.date, list);
+  }
+
+  const recordCountByDate = new Map<string, number>();
+  for (const record of data.studyRecords) {
+    if (record.bookId !== bookId) continue;
+    if (record.date < startDate || record.date > endDate) continue;
+    recordCountByDate.set(record.date, (recordCountByDate.get(record.date) ?? 0) + 1);
+  }
+
+  const days = dates.map((date) => {
+    const entries = entriesByDate.get(date) ?? [];
+    const dailyPlans = dailyPlansByDate.get(date) ?? [];
+    const recurringPlans = getActiveRecurringPlansForDate(data.recurringPlans, date).filter(
+      (plan) => plan.bookId === bookId,
+    );
+    const doneDailyPlans = dailyPlans.filter((plan) => plan.isDone).length;
+    const doneRecurringPlans = recurringPlans.filter(
+      (plan) => getRecurringPlanLog(data.recurringPlanLogs, plan.id, date)?.isDone,
+    ).length;
+    const pages = entries.reduce((sum, entry) => sum + Math.max(entry.dailyPages, 0), 0);
+
+    return {
+      date,
+      pages,
+      hasReading: pages > 0,
+      donePlans: doneDailyPlans + doneRecurringPlans,
+      totalPlans: dailyPlans.length + recurringPlans.length,
+      recordCount: recordCountByDate.get(date) ?? 0,
+    };
+  });
+
+  const totalPages = days.reduce((sum, day) => sum + day.pages, 0);
+  const activeDays = days.filter((day) => day.hasReading).length;
+  const donePlans = days.reduce((sum, day) => sum + day.donePlans, 0);
+  const totalPlans = days.reduce((sum, day) => sum + day.totalPlans, 0);
+  const recordCount = days.reduce((sum, day) => sum + day.recordCount, 0);
+
+  return {
+    range,
+    startDate,
+    endDate,
+    days,
+    totalPages,
+    activeDays,
+    averagePagesPerDay: dayCount > 0 ? Math.round(totalPages / dayCount) : 0,
+    averagePagesPerActiveDay: activeDays > 0 ? Math.round(totalPages / activeDays) : 0,
+    donePlans,
+    totalPlans,
+    planCompletionPercent:
+      totalPlans > 0 ? Math.round((donePlans / totalPlans) * 100) : null,
+    recordCount,
   };
 }
 
@@ -401,6 +494,8 @@ export function addBook(
     colorIndex: data.books.length % BOOK_COLORS.length,
     currentRound: 1,
     category: trimmedCategory,
+    predictionPaused: false,
+    timelineHidden: false,
     createdAt: now,
     updatedAt: now,
   };
@@ -434,6 +529,8 @@ export function updateBook(
   totalPages: number,
   category: string | null = null,
   deadline: string | null = null,
+  predictionPaused?: boolean,
+  timelineHidden?: boolean,
 ): MutationResult {
   const book = data.books.find((item) => item.id === bookId);
 
@@ -494,6 +591,8 @@ export function updateBook(
               title: trimmedTitle,
               totalPages: normalizedTotalPages,
               category: trimmedCategory,
+              predictionPaused: predictionPaused ?? Boolean(item.predictionPaused),
+              timelineHidden: timelineHidden ?? Boolean(item.timelineHidden),
               updatedAt: now,
             }
           : item,
@@ -504,6 +603,21 @@ export function updateBook(
 }
 
 /** 开启下一轮复习。当前轮必须已经看完。 */
+export function setBookTimelineHidden(
+  data: AppData,
+  bookId: string,
+  timelineHidden: boolean,
+): AppData {
+  return {
+    ...data,
+    books: data.books.map((book) =>
+      book.id === bookId
+        ? { ...book, timelineHidden, updatedAt: new Date().toISOString() }
+        : book,
+    ),
+  };
+}
+
 export function startNewRound(
   data: AppData,
   bookId: string,
@@ -577,6 +691,9 @@ export function deleteBook(data: AppData, bookId: string): AppData {
     studyRecords: data.studyRecords.map((record) =>
       record.bookId === bookId ? { ...record, bookId: null, updatedAt: new Date().toISOString() } : record,
     ),
+    notes: data.notes.map((note) =>
+      note.bookId === bookId ? { ...note, bookId: null, updatedAt: new Date().toISOString() } : note,
+    ),
   };
 }
 
@@ -618,6 +735,7 @@ export function addDailyPlan(
     title: trimmedTitle,
     bookId: normalizePlanBookId(data, bookId),
     isDone: false,
+    isImportant: false,
     createdAt: now,
     updatedAt: now,
   };
@@ -673,6 +791,21 @@ export function toggleDailyPlan(data: AppData, planId: string): AppData {
         ? {
             ...plan,
             isDone: !plan.isDone,
+            updatedAt: new Date().toISOString(),
+          }
+        : plan,
+    ),
+  };
+}
+
+export function toggleDailyPlanImportant(data: AppData, planId: string): AppData {
+  return {
+    ...data,
+    dailyPlans: data.dailyPlans.map((plan) =>
+      plan.id === planId
+        ? {
+            ...plan,
+            isImportant: !plan.isImportant,
             updatedAt: new Date().toISOString(),
           }
         : plan,
@@ -759,6 +892,7 @@ export function addRecurringPlan(
     title: trimmedTitle,
     bookId: normalizePlanBookId(data, bookId),
     isActive: true,
+    isImportant: false,
     startDate,
     endedAt: null,
     createdAt: now,
@@ -821,6 +955,21 @@ export function toggleRecurringPlanActive(
             ...plan,
             isActive: !plan.isActive,
             endedAt: plan.isActive ? date : null,
+            updatedAt: new Date().toISOString(),
+          }
+        : plan,
+    ),
+  };
+}
+
+export function toggleRecurringPlanImportant(data: AppData, planId: string): AppData {
+  return {
+    ...data,
+    recurringPlans: data.recurringPlans.map((plan) =>
+      plan.id === planId
+        ? {
+            ...plan,
+            isImportant: !plan.isImportant,
             updatedAt: new Date().toISOString(),
           }
         : plan,
@@ -979,10 +1128,6 @@ export function addStudyRecord(
     return { ok: false, message: "请填写标题、备注或上传图片。" };
   }
 
-  if (validAssetIds.length > 6) {
-    return { ok: false, message: "一条学习足迹最多上传 6 张图片。" };
-  }
-
   const now = new Date().toISOString();
   const record: StudyRecord = {
     id: createId("record"),
@@ -1016,6 +1161,7 @@ export function updateStudyRecord(
   bookId: string | null,
   dailyPlanId: string | null,
   recurringPlanId: string | null,
+  assetIds?: string[],
 ): MutationResult {
   const trimmedTitle = title.trim();
   const trimmedNote = note.trim();
@@ -1025,7 +1171,11 @@ export function updateStudyRecord(
     return { ok: false, message: "没有找到这条学习足迹。" };
   }
 
-  if (!trimmedTitle && !trimmedNote && record.assetIds.length === 0) {
+  const validAssetIds = Array.from(
+    new Set(assetIds ?? record.assetIds),
+  ).filter((assetId) => data.studyAssets.some((asset) => asset.id === assetId));
+
+  if (!trimmedTitle && !trimmedNote && validAssetIds.length === 0) {
     return { ok: false, message: "请填写标题、备注或保留至少一张图片。" };
   }
 
@@ -1046,6 +1196,7 @@ export function updateStudyRecord(
               recurringPlanId: data.recurringPlans.some((plan) => plan.id === recurringPlanId)
                 ? recurringPlanId
                 : null,
+              assetIds: validAssetIds,
               updatedAt: new Date().toISOString(),
             }
           : item,
@@ -1060,11 +1211,7 @@ export function deleteStudyRecord(data: AppData, recordId: string): AppData {
     return data;
   }
 
-  const remainingAssetIds = new Set(
-    data.studyRecords
-      .filter((record) => record.id !== recordId)
-      .flatMap((record) => record.assetIds),
-  );
+  const remainingAssetIds = getReferencedStudyAssetIds(data, { excludeRecordId: recordId });
 
   return {
     ...data,
@@ -1075,18 +1222,37 @@ export function deleteStudyRecord(data: AppData, recordId: string): AppData {
   };
 }
 
+export function getReferencedStudyAssetIds(
+  data: AppData,
+  options: { excludeRecordId?: string; excludeNoteId?: string } = {},
+): Set<string> {
+  return new Set([
+    ...data.studyRecords
+      .filter((record) => record.id !== options.excludeRecordId)
+      .flatMap((record) => record.assetIds),
+    ...data.notes
+      .filter((note) => note.id !== options.excludeNoteId)
+      .flatMap((note) => note.assetIds),
+  ]);
+}
+
 export function addStudyNote(
   data: AppData,
   title: string,
   body: string,
   colorIndex?: number,
   dueDate?: string | null,
+  bookId?: string | null,
+  assetIds: string[] = [],
 ): MutationResult {
   const trimmedTitle = title.trim();
   const trimmedBody = body.trim();
+  const validAssetIds = Array.from(new Set(assetIds)).filter((assetId) =>
+    data.studyAssets.some((asset) => asset.id === assetId),
+  );
 
-  if (!trimmedTitle && !trimmedBody) {
-    return { ok: false, message: "便签标题或正文至少填写一项。" };
+  if (!trimmedTitle && !trimmedBody && validAssetIds.length === 0) {
+    return { ok: false, message: "便签标题、正文或图片至少保留一项。" };
   }
 
   const now = new Date().toISOString();
@@ -1098,6 +1264,8 @@ export function addStudyNote(
       Number.isFinite(colorIndex) && colorIndex !== undefined
         ? Math.max(0, Math.floor(colorIndex))
         : data.notes.length % NOTE_COLORS.length,
+    bookId: normalizePlanBookId(data, bookId ?? null),
+    assetIds: validAssetIds,
     dueDate: dueDate && dueDate.trim() ? dueDate : null,
     isDone: false,
     createdAt: now,
@@ -1120,16 +1288,23 @@ export function updateStudyNote(
   body: string,
   colorIndex: number,
   dueDate?: string | null,
+  bookId?: string | null,
+  assetIds?: string[],
 ): MutationResult {
   const trimmedTitle = title.trim();
   const trimmedBody = body.trim();
+  const existingNote = data.notes.find((note) => note.id === noteId);
 
-  if (!data.notes.some((note) => note.id === noteId)) {
+  if (!existingNote) {
     return { ok: false, message: "没有找到这条便签。" };
   }
 
-  if (!trimmedTitle && !trimmedBody) {
-    return { ok: false, message: "便签标题或正文至少填写一项。" };
+  const validAssetIds = Array.from(new Set(assetIds ?? existingNote.assetIds)).filter((assetId) =>
+    data.studyAssets.some((asset) => asset.id === assetId),
+  );
+
+  if (!trimmedTitle && !trimmedBody && validAssetIds.length === 0) {
+    return { ok: false, message: "便签标题、正文或图片至少保留一项。" };
   }
 
   return {
@@ -1143,6 +1318,8 @@ export function updateStudyNote(
               title: trimmedTitle || "复习便签",
               body: trimmedBody,
               colorIndex: Math.max(0, Math.floor(colorIndex)),
+              bookId: normalizePlanBookId(data, bookId ?? null),
+              assetIds: validAssetIds,
               dueDate: dueDate && dueDate.trim() ? dueDate : null,
               updatedAt: new Date().toISOString(),
             }
@@ -1203,9 +1380,16 @@ export function unarchiveStudyNote(data: AppData, noteId: string): AppData {
 }
 
 export function deleteStudyNote(data: AppData, noteId: string): AppData {
+  const removedNote = data.notes.find((note) => note.id === noteId);
+  if (!removedNote) return data;
+  const remainingAssetIds = getReferencedStudyAssetIds(data, { excludeNoteId: noteId });
+
   return {
     ...data,
     notes: data.notes.filter((note) => note.id !== noteId),
+    studyAssets: data.studyAssets.filter(
+      (asset) => !removedNote.assetIds.includes(asset.id) || remainingAssetIds.has(asset.id),
+    ),
   };
 }
 
@@ -1225,7 +1409,6 @@ export function upsertProgressEntry(
   const round = Math.max(1, book.currentRound);
   const normalizedPage = normalizePage(page);
   const previousEntry = getPreviousEntry(data.entries, bookId, date, round);
-  const nextEntry = getNextEntry(data.entries, bookId, date, round);
   const previousPage = previousEntry?.page ?? 0;
   const hasManualDailyPages =
     manualDailyPages !== null &&
@@ -1247,13 +1430,6 @@ export function upsertProgressEntry(
     return {
       ok: false,
       message: `当前页不能低于本轮上一次记录的 ${previousPage} 页。`,
-    };
-  }
-
-  if (nextEntry && normalizedPage > nextEntry.page) {
-    return {
-      ok: false,
-      message: `当前页不能高于本轮下一次记录的 ${nextEntry.page} 页。`,
     };
   }
 
@@ -1303,6 +1479,16 @@ export function upsertProgressEntry(
     bookId,
     round,
   );
+  const overflowingEntry = getBookRoundEntries(nextEntries, bookId, round).find(
+    (entry) => entry.page > book.totalPages,
+  );
+
+  if (overflowingEntry) {
+    return {
+      ok: false,
+      message: `补录后 ${overflowingEntry.date} 会到 ${overflowingEntry.page} 页，超过总页数 ${book.totalPages}。请先调整新增页数或总页数。`,
+    };
+  }
 
   return {
     ok: true,
@@ -1340,16 +1526,21 @@ function recomputeBookDailyPages(
   const targetEntries = getBookRoundEntries(entries, bookId, round);
   let previousPage = 0;
 
-  const recomputed = targetEntries.map((entry) => {
+  const recomputed = targetEntries.map((entry, index) => {
     const isManual = entry.dailyPagesMode === "manual";
-    const dailyPages = isManual
-      ? normalizePage(entry.manualDailyPages ?? entry.dailyPages)
-      : entry.page - previousPage;
-    const baselinePage = isManual ? Math.max(entry.page - dailyPages, 0) : previousPage;
+    const storedDailyPages = isManual ? entry.manualDailyPages ?? entry.dailyPages : entry.dailyPages;
+    const fallbackDailyPages = Math.max(entry.page - previousPage, 0);
+    const dailyPages =
+      storedDailyPages !== undefined && Number.isFinite(storedDailyPages)
+        ? normalizePage(storedDailyPages)
+        : fallbackDailyPages;
+    const page = index === 0 && isManual ? entry.page : previousPage + dailyPages;
+    const baselinePage = index === 0 && isManual ? Math.max(page - dailyPages, 0) : previousPage;
     const dailyPagesMode: ProgressEntry["dailyPagesMode"] = isManual ? "manual" : "auto";
-    previousPage = entry.page;
+    previousPage = page;
     return {
       ...entry,
+      page,
       dailyPages,
       dailyPagesMode,
       manualDailyPages: isManual ? dailyPages : undefined,

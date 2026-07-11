@@ -16,6 +16,7 @@ ENV NODE_ENV=production
 ENV HOST=0.0.0.0
 ENV PORT=80
 ENV DATA_FILE=/data/study-plan-data.json
+ENV MAX_DATA_BODY_MB=16
 
 COPY package*.json ./
 RUN npm ci --omit=dev

@@ -8,6 +8,7 @@ type Props = {
   onAddRecurringPlan: (title: string, bookId: string | null) => Promise<boolean>;
   onUpdateRecurringPlan: (planId: string, title: string, bookId: string | null) => Promise<boolean>;
   onToggleRecurringPlanActive: (planId: string) => void;
+  onToggleRecurringPlanImportant: (planId: string) => void;
   onDeleteRecurringPlan: (planId: string) => void;
 };
 
@@ -16,6 +17,7 @@ export const HabitsView = memo(function HabitsView({
   onAddRecurringPlan,
   onUpdateRecurringPlan,
   onToggleRecurringPlanActive,
+  onToggleRecurringPlanImportant,
   onDeleteRecurringPlan,
 }: Props) {
   return (
@@ -37,6 +39,7 @@ export const HabitsView = memo(function HabitsView({
         logs={data.recurringPlanLogs}
         onAddPlan={onAddRecurringPlan}
         onToggleActive={onToggleRecurringPlanActive}
+        onToggleImportant={onToggleRecurringPlanImportant}
         onUpdatePlan={onUpdateRecurringPlan}
         onDeletePlan={onDeleteRecurringPlan}
       />

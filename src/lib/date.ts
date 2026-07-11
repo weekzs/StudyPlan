@@ -24,6 +24,28 @@ export function monthString(date: string): string {
   return date.slice(0, 7);
 }
 
+export function startOfWeek(date: string): string {
+  const parsed = parseDate(date);
+  const mondayOffset = (parsed.getDay() + 6) % 7;
+  parsed.setDate(parsed.getDate() - mondayOffset);
+  return formatDate(parsed);
+}
+
+export function startOfMonth(date: string): string {
+  return `${date.slice(0, 7)}-01`;
+}
+
+export function daysBetween(startDate: string, endDate: string): number {
+  const start = parseDate(startDate);
+  const end = parseDate(endDate);
+  const dayMs = 24 * 60 * 60 * 1000;
+
+  start.setHours(0, 0, 0, 0);
+  end.setHours(0, 0, 0, 0);
+
+  return Math.max(0, Math.floor((end.getTime() - start.getTime()) / dayMs));
+}
+
 export function shiftMonth(month: string, delta: number): string {
   const [year, monthIndex] = month.split("-").map(Number);
   const date = new Date(year, monthIndex - 1 + delta, 1);

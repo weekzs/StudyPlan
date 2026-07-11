@@ -7,6 +7,9 @@ export type Book = {
   currentRound: number;
   /** 可选分类名（如"数学"、"英语"、"专业课"），用于在书架页分组。空字符串/未设置 = 未分类。 */
   category?: string | null;
+  /** 暂停完成日期预测；阅读记录、截止日期和学习足迹仍正常保留。 */
+  predictionPaused: boolean;
+  timelineHidden: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -38,6 +41,7 @@ export type DailyPlan = {
   title: string;
   bookId: string | null;
   isDone: boolean;
+  isImportant: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -47,6 +51,7 @@ export type RecurringPlan = {
   title: string;
   bookId: string | null;
   isActive: boolean;
+  isImportant: boolean;
   startDate: string;
   endedAt?: string | null;
   createdAt: string;
@@ -67,6 +72,8 @@ export type StudyNote = {
   title: string;
   body: string;
   colorIndex: number;
+  bookId: string | null;
+  assetIds: string[];
   /** 可选截止日期。设置后便签会按截止日排序、显示倒计时、紧急时高亮。 */
   dueDate?: string | null;
   /** 截止日相关的便签是否已完成（已完成的便签会变灰、移到最后）。 */
@@ -112,8 +119,42 @@ export type StudyRecord = {
   updatedAt: string;
 };
 
+export type StudyRecordProgress = {
+  bookId: string;
+  page: number;
+  manualDailyPages?: number | null;
+};
+
+export type BookPeriodRange = "week" | "7d" | "month" | "30d";
+
+export type BookPeriodDay = {
+  date: string;
+  pages: number;
+  hasReading: boolean;
+  donePlans: number;
+  totalPlans: number;
+  recordCount: number;
+};
+
+export type BookPeriodStats = {
+  range: BookPeriodRange;
+  startDate: string;
+  endDate: string;
+  days: BookPeriodDay[];
+  totalPages: number;
+  activeDays: number;
+  averagePagesPerDay: number;
+  averagePagesPerActiveDay: number;
+  donePlans: number;
+  totalPlans: number;
+  planCompletionPercent: number | null;
+  recordCount: number;
+};
+
 export type AppData = {
-  version: 6;
+  version: 10;
+  /** 服务端维护的乐观并发版本；客户端不得自行递增。 */
+  readonly revision: number;
   books: Book[];
   entries: ProgressEntry[];
   examCountdown: ExamCountdown;
@@ -135,6 +176,7 @@ export type BookStats = {
   todayEntry: ProgressEntry | null;
   latestEntry: ProgressEntry | null;
   isComplete: boolean;
+  predictionPaused: boolean;
   projectedDays: number | null;
   completionDate: string | null;
   completionKind: "actual" | "projected" | null;

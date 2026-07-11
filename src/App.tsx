@@ -1,22 +1,52 @@
 import { BookOpen, CalendarDays, Save } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { daysUntil, formatShortDate } from "./lib/date";
 import { buildBookHref, buildHref, parseRoute, withQuery } from "./lib/router";
 import { useAppData } from "./hooks/useAppData";
 import { useDeferredUnmount } from "./hooks/useDeferredUnmount";
 import { HomeView } from "./components/HomeView";
-import { RecordsView } from "./components/RecordsView";
-import { ShelfView } from "./components/ShelfView";
-import { TimelineView } from "./components/TimelineView";
-import { CalendarView } from "./components/CalendarView";
-import { NotesView } from "./components/NotesView";
-import { HabitsView } from "./components/HabitsView";
-import { BookDetailView } from "./components/BookDetailView";
 import { BookEditModal } from "./components/BookEditModal";
 import { ExamSettingsModal } from "./components/ExamSettingsModal";
 import { BackToTop } from "./components/BackToTop";
 import { SectionNav } from "./components/SectionNav";
-import { DayWorkspace } from "./components/DayWorkspace";
+
+const BookDetailView = lazy(() =>
+  import("./components/BookDetailView").then((module) => ({ default: module.BookDetailView })),
+);
+const CalendarView = lazy(() =>
+  import("./components/CalendarView").then((module) => ({ default: module.CalendarView })),
+);
+const DayWorkspace = lazy(() =>
+  import("./components/DayWorkspace").then((module) => ({ default: module.DayWorkspace })),
+);
+const HabitsView = lazy(() =>
+  import("./components/HabitsView").then((module) => ({ default: module.HabitsView })),
+);
+const NotesView = lazy(() =>
+  import("./components/NotesView").then((module) => ({ default: module.NotesView })),
+);
+const RecordsView = lazy(() =>
+  import("./components/RecordsView").then((module) => ({ default: module.RecordsView })),
+);
+const ShelfView = lazy(() =>
+  import("./components/ShelfView").then((module) => ({ default: module.ShelfView })),
+);
+const TimelineView = lazy(() =>
+  import("./components/TimelineView").then((module) => ({ default: module.TimelineView })),
+);
+
+function RouteSkeleton() {
+  return (
+    <div aria-label="正在加载页面" className="grid animate-pulse gap-4" role="status">
+      <div className="h-8 w-48 rounded-lg bg-slate-200" />
+      <div className="h-24 rounded-2xl border border-slate-200 bg-white/70" />
+      <div className="grid gap-4 md:grid-cols-2">
+        <div className="h-48 rounded-2xl border border-slate-200 bg-white/70" />
+        <div className="h-48 rounded-2xl border border-slate-200 bg-white/70" />
+      </div>
+    </div>
+  );
+}
 
 function StorageState({ error, onRetry }: { error: string | null; onRetry: () => void }) {
   return (
@@ -74,6 +104,7 @@ export default function App() {
     closeBookEditor,
     handleAddBook,
     handleUpdateBook,
+    handleSetBookTimelineHidden,
     handleDeleteBook,
     handleUpdateExamCountdown,
     handleSaveProgress,
@@ -85,10 +116,12 @@ export default function App() {
     handleAddDailyPlan,
     handleUpdateDailyPlan,
     handleToggleDailyPlan,
+    handleToggleDailyPlanImportant,
     handleDeleteDailyPlan,
     handleAddRecurringPlan,
     handleUpdateRecurringPlan,
     handleToggleRecurringPlanActive,
+    handleToggleRecurringPlanImportant,
     handleToggleRecurringPlanForDate,
     handleDeleteRecurringPlan,
     handleAddStudyNote,
@@ -117,6 +150,8 @@ export default function App() {
     ? `book:${route.bookId}`
     : route.view === "day"
       ? `day:${route.date ?? today}`
+      : route.view === "timeline"
+        ? `timeline:${route.category ?? "all"}:${route.prediction ?? "30d"}`
       : route.view;
 
   const navigate = useCallback(
@@ -138,6 +173,31 @@ export default function App() {
       }
     },
     [],
+  );
+
+  const addBookFromShelf = useCallback(
+    async (
+      title: string,
+      totalPages: number,
+      category?: string | null,
+      deadline?: string | null,
+    ) => {
+      const bookId = await handleAddBook(title, totalPages, category, deadline);
+      if (!bookId) return false;
+      navigate(buildBookHref(bookId));
+      return true;
+    },
+    [handleAddBook, navigate],
+  );
+
+  const addBookFromTimeline = useCallback(
+    async (
+      title: string,
+      totalPages: number,
+      category?: string | null,
+      deadline?: string | null,
+    ) => Boolean(await handleAddBook(title, totalPages, category, deadline)),
+    [handleAddBook],
   );
 
   useEffect(() => {
@@ -261,6 +321,12 @@ export default function App() {
 
   return (
     <div className="min-h-screen">
+      <a
+        className="sr-only z-[80] rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
+        href="#main-content"
+      >
+        跳到主要内容
+      </a>
       <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/95 shadow-sm backdrop-blur-lg">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <a
@@ -274,7 +340,7 @@ export default function App() {
             title="返回首页"
           >
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-700 text-white shadow-glow">
-              <BookOpen className="h-4 w-4" />
+              <BookOpen aria-hidden="true" className="h-4 w-4" />
             </span>
             <span className="text-base font-bold tracking-tight text-slate-950 sm:text-lg">
               读书进度计划
@@ -291,7 +357,7 @@ export default function App() {
             }}
             title="打开今天工作台"
           >
-            <CalendarDays className="h-4 w-4 text-blue-600" />
+            <CalendarDays aria-hidden="true" className="h-4 w-4 text-blue-600" />
             <span className="font-semibold">今天</span>
             <span className="text-slate-500">{formatShortDate(today)}</span>
           </a>
@@ -312,8 +378,13 @@ export default function App() {
         ) : null}
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6">
-        {!isDataLoaded ? (
+      <main
+        className="mx-auto max-w-7xl scroll-mt-28 px-4 py-5 sm:px-6"
+        id="main-content"
+        tabIndex={-1}
+      >
+        <Suspense fallback={<RouteSkeleton />}>
+          {!isDataLoaded ? (
           <StorageState error={storageError} onRetry={loadRemoteData} />
         ) : selectedBook && selectedStats ? (
           <BookDetailView
@@ -323,10 +394,16 @@ export default function App() {
             today={today}
             visibleMonth={visibleMonth}
             selectedDate={selectedDate}
+            periodRange={route.range ?? "30d"}
             onBack={() => navigate(buildHref("shelf"))}
             onMonthChange={changeVisibleMonth}
             onDateSelect={(date) =>
               navigate(buildHref("day", { date, bookId: selectedBook.id }), {
+                scroll: false,
+              })
+            }
+            onPeriodRangeChange={(range) =>
+              navigate(buildBookHref(selectedBook.id, { range }), {
                 scroll: false,
               })
             }
@@ -338,6 +415,14 @@ export default function App() {
             onStartNewRound={handleStartNewRound}
             onOpenRecords={(date) =>
               navigate(buildHref("trail", { date, bookId: selectedBook.id }))
+            }
+            onOpenNotes={(compose = false) =>
+              navigate(
+                buildHref("notes", {
+                  bookId: selectedBook.id,
+                  compose: compose ? "1" : null,
+                }),
+              )
             }
           />
         ) : (
@@ -368,8 +453,10 @@ export default function App() {
                 onAddPlan={handleAddDailyPlan}
                 onUpdatePlan={handleUpdateDailyPlan}
                 onTogglePlan={handleToggleDailyPlan}
+                onTogglePlanImportant={handleToggleDailyPlanImportant}
                 onDeletePlan={handleDeleteDailyPlan}
                 onToggleRecurringPlan={handleToggleRecurringPlanForDate}
+                onToggleRecurringPlanImportant={handleToggleRecurringPlanImportant}
                 onSaveProgress={handleSaveProgress}
                 onAddStudyRecord={handleAddStudyRecord}
               />
@@ -388,19 +475,32 @@ export default function App() {
               <ShelfView
                 data={data}
                 stats={bookStats}
-                onAddBook={handleAddBook}
+                onAddBook={addBookFromShelf}
                 onSelectBook={(bookId) => navigate(buildBookHref(bookId))}
                 onEditBook={openEditor}
                 onGoTimeline={() => navigate(buildHref("timeline"))}
                 onGoCalendar={() => navigate(buildHref("calendar", { month: visibleMonth }))}
+                onGoNotes={(category) => navigate(buildHref("notes", { category }))}
               />
             ) : route.view === "timeline" ? (
               <TimelineView
                 stats={bookStats}
+                entries={data.entries}
                 today={today}
                 examCountdown={data.examCountdown}
+                categories={existingCategories}
+                activeCategory={route.category}
+                predictionWindow={route.prediction ?? "30d"}
                 onSelectBook={(bookId) => navigate(buildBookHref(bookId))}
                 onGoShelf={() => navigate(buildHref("shelf"))}
+                onCategoryChange={(category) =>
+                  navigate(withQuery(route, { category }), { scroll: false })
+                }
+                onPredictionChange={(prediction) =>
+                  navigate(withQuery(route, { prediction }), { scroll: false })
+                }
+                onAddBook={addBookFromTimeline}
+                onSetTimelineHidden={handleSetBookTimelineHidden}
               />
             ) : route.view === "calendar" ? (
               <CalendarView
@@ -420,6 +520,10 @@ export default function App() {
             ) : route.view === "notes" ? (
               <NotesView
                 data={data}
+                initialBookId={route.filterBookId}
+                initialCategory={route.category}
+                initialCompose={route.compose}
+                onNavigate={navigate}
                 onAddNote={handleAddStudyNote}
                 onUpdateNote={handleUpdateStudyNote}
                 onToggleNoteDone={handleToggleStudyNoteDone}
@@ -433,18 +537,24 @@ export default function App() {
                 onAddRecurringPlan={handleAddRecurringPlan}
                 onUpdateRecurringPlan={handleUpdateRecurringPlan}
                 onToggleRecurringPlanActive={handleToggleRecurringPlanActive}
+                onToggleRecurringPlanImportant={handleToggleRecurringPlanImportant}
                 onDeleteRecurringPlan={handleDeleteRecurringPlan}
               />
             )}
           </div>
-        )}
+          )}
+        </Suspense>
       </main>
 
       {isSaving ? (
-        <div className="animate-saving fixed right-4 top-24 z-50 rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 text-sm text-slate-600 shadow-soft backdrop-blur">
+        <div
+          aria-live="polite"
+          className="animate-saving fixed right-4 top-24 z-50 rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 text-sm text-slate-600 shadow-soft backdrop-blur"
+          role="status"
+        >
           <span className="inline-flex items-center gap-2">
             <span className="h-2 w-2 rounded-full bg-emerald-500" />
-            正在保存...
+            正在保存…
           </span>
         </div>
       ) : null}
@@ -478,11 +588,13 @@ export default function App() {
 
       {notice ? (
         <div
+          aria-live="polite"
           className={`animate-toast fixed bottom-5 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 rounded-xl border px-4 py-3 text-sm shadow-panel backdrop-blur ${
             notice.type === "success"
               ? "border-emerald-200 bg-emerald-50/95 text-emerald-800"
               : "border-rose-200 bg-rose-50/95 text-rose-800"
           }`}
+          role={notice.type === "error" ? "alert" : "status"}
         >
           {notice.message}
         </div>

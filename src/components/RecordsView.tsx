@@ -3,13 +3,14 @@ import {
   Edit3,
   Filter,
   Images,
+  ChevronLeft,
+  ChevronRight,
   Link2,
-  Save,
   Trash2,
   X,
 } from "lucide-react";
-import { memo, useEffect, useMemo, useState, type FormEvent } from "react";
-import type { AppData, StudyRecord } from "../types";
+import { memo, useEffect, useMemo, useState, type MouseEvent } from "react";
+import type { AppData, StudyRecord, StudyRecordProgress } from "../types";
 import { assetUrl } from "../lib/assets";
 import { formatShortDate } from "../lib/date";
 import {
@@ -18,7 +19,10 @@ import {
   getPlansForDate,
 } from "../lib/progress";
 import { buildBookHref } from "../lib/router";
+import { MarkdownText } from "./MarkdownText";
 import { RecordComposer } from "./RecordComposer";
+import { StudyRecordEditForm } from "./StudyRecordEditForm";
+import { AccessibleDialog } from "./AccessibleDialog";
 
 type Props = {
   data: AppData;
@@ -33,6 +37,7 @@ type Props = {
     dailyPlanId: string | null,
     recurringPlanId: string | null,
     assets: AppData["studyAssets"],
+    progress?: StudyRecordProgress | null,
   ) => Promise<boolean>;
   onUpdateStudyRecord: (
     recordId: string,
@@ -41,21 +46,24 @@ type Props = {
     bookId: string | null,
     dailyPlanId: string | null,
     recurringPlanId: string | null,
+    assetIds?: string[],
+    assets?: AppData["studyAssets"],
+    progress?: StudyRecordProgress | null,
   ) => Promise<boolean>;
   onDeleteStudyRecord: (recordId: string) => void;
   onNavigate: (href: string) => void;
 };
 
-function splitPlanRef(ref: string): { dailyPlanId: string | null; recurringPlanId: string | null } {
-  if (ref.startsWith("daily:")) return { dailyPlanId: ref.slice(6), recurringPlanId: null };
-  if (ref.startsWith("habit:")) return { dailyPlanId: null, recurringPlanId: ref.slice(6) };
-  return { dailyPlanId: null, recurringPlanId: null };
-}
-
-function getRecordPlanRef(record: StudyRecord): string {
-  if (record.dailyPlanId) return `daily:${record.dailyPlanId}`;
-  if (record.recurringPlanId) return `habit:${record.recurringPlanId}`;
-  return "";
+function getPlanLabel(data: AppData, record: StudyRecord): string | null {
+  if (record.dailyPlanId) {
+    const plan = data.dailyPlans.find((item) => item.id === record.dailyPlanId);
+    return plan ? `计划：${plan.title}` : "计划：已删除";
+  }
+  if (record.recurringPlanId) {
+    const plan = data.recurringPlans.find((item) => item.id === record.recurringPlanId);
+    return plan ? `习惯：${plan.title}` : "习惯：已删除";
+  }
+  return null;
 }
 
 export const RecordsView = memo(function RecordsView({
@@ -73,10 +81,6 @@ export const RecordsView = memo(function RecordsView({
   const [onlyWithImages, setOnlyWithImages] = useState(false);
   const [previewAssetId, setPreviewAssetId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editingTitle, setEditingTitle] = useState("");
-  const [editingNote, setEditingNote] = useState("");
-  const [editingBookId, setEditingBookId] = useState("");
-  const [editingPlanRef, setEditingPlanRef] = useState("");
 
   useEffect(() => {
     if (initialDate) setFilterDate(initialDate);
@@ -129,59 +133,51 @@ export const RecordsView = memo(function RecordsView({
     return Array.from(new Set(values.map((value) => value.trim()).filter(Boolean))).slice(0, 30);
   }, [data.dailyPlans, data.recurringPlans, data.studyRecords, filterDate, initialDate, today]);
 
-  const editingPlanOptions = useMemo(() => {
-    if (!editingId) return [];
-    const record = data.studyRecords.find((item) => item.id === editingId);
-    const date = record?.date ?? today;
-    return [
-      ...getPlansForDate(data.dailyPlans, date).map((plan) => ({
-        id: `daily:${plan.id}`,
-        label: plan.title,
-        tag: "当天计划",
-      })),
-      ...getActiveRecurringPlansForDate(data.recurringPlans, date).map((plan) => ({
-        id: `habit:${plan.id}`,
-        label: plan.title,
-        tag: "每日习惯",
-      })),
-    ];
-  }, [data.dailyPlans, data.recurringPlans, data.studyRecords, editingId, today]);
-
-  function startEditing(record: StudyRecord) {
-    setEditingId(record.id);
-    setEditingTitle(record.title);
-    setEditingNote(record.note);
-    setEditingBookId(record.bookId ?? "");
-    setEditingPlanRef(getRecordPlanRef(record));
-  }
-
-  async function submitEdit(event: FormEvent<HTMLFormElement>, record: StudyRecord) {
-    event.preventDefault();
-    const { dailyPlanId, recurringPlanId } = splitPlanRef(editingPlanRef);
-    const saved = await onUpdateStudyRecord(
-      record.id,
-      editingTitle,
-      editingNote,
-      editingBookId || null,
-      dailyPlanId,
-      recurringPlanId,
-    );
-    if (saved) setEditingId(null);
-  }
-
-  function planLabel(record: StudyRecord): string | null {
-    if (record.dailyPlanId) {
-      const plan = data.dailyPlans.find((item) => item.id === record.dailyPlanId);
-      return plan ? `计划：${plan.title}` : "计划：已删除";
-    }
-    if (record.recurringPlanId) {
-      const plan = data.recurringPlans.find((item) => item.id === record.recurringPlanId);
-      return plan ? `习惯：${plan.title}` : "习惯：已删除";
-    }
-    return null;
-  }
-
+  const previewAssetIds = useMemo(
+    () =>
+      filteredRecords
+        .flatMap((record) => record.assetIds)
+        .filter((assetId) => assetsById.has(assetId)),
+    [assetsById, filteredRecords],
+  );
+  const previewIndex = previewAssetId ? previewAssetIds.indexOf(previewAssetId) : -1;
   const previewAsset = previewAssetId ? assetsById.get(previewAssetId) ?? null : null;
+
+  function showPreviewAt(index: number) {
+    if (previewAssetIds.length === 0) return;
+    const normalizedIndex = (index + previewAssetIds.length) % previewAssetIds.length;
+    setPreviewAssetId(previewAssetIds[normalizedIndex]);
+  }
+
+  useEffect(() => {
+    if (!previewAsset) return;
+    const handler = (event: KeyboardEvent) => {
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        showPreviewAt(previewIndex - 1);
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        showPreviewAt(previewIndex + 1);
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [previewAsset, previewIndex, previewAssetIds]);
+
+  function handleBookLink(event: MouseEvent<HTMLAnchorElement>, href: string) {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    event.preventDefault();
+    onNavigate(href);
+  }
 
   return (
     <div className="space-y-5">
@@ -189,11 +185,11 @@ export const RecordsView = memo(function RecordsView({
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-slate-950">
             <span className="inline-flex h-7 w-1 rounded-full bg-gradient-to-b from-blue-500 to-indigo-600" />
-            <Camera className="h-6 w-6 text-blue-600" />
+            <Camera className="h-6 w-6 text-blue-600" aria-hidden="true" />
             学习足迹
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            保存每天的截图、照片和备注，按日期、书籍和计划整理到 Docker 数据卷里。
+            保存每天的截图、照片和备注；可按日期、书籍和计划整理到 Docker 数据卷里。
           </p>
         </div>
         <div className="rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
@@ -205,7 +201,7 @@ export const RecordsView = memo(function RecordsView({
         <section className="float-card rounded-2xl border border-slate-200 bg-white p-5 shadow-soft">
           <div className="flex items-center gap-3">
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
-              <Images className="h-5 w-5" />
+              <Images className="h-5 w-5" aria-hidden="true" />
             </span>
             <div>
               <h2 className="font-semibold text-slate-950">添加学习足迹</h2>
@@ -237,30 +233,41 @@ export const RecordsView = memo(function RecordsView({
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="inline-flex items-center gap-1 text-slate-500">
-                <Filter className="h-3.5 w-3.5" />
+                <Filter className="h-3.5 w-3.5" aria-hidden="true" />
                 筛选
               </span>
-              <input
-                className="h-9 rounded-lg border border-slate-200 bg-slate-50 px-2 text-sm text-slate-900 focus:border-blue-400 focus:bg-white focus:outline-none"
-                onChange={(event) => setFilterDate(event.target.value)}
-                type="date"
-                value={filterDate}
-              />
-              <select
-                className="h-9 rounded-lg border border-slate-200 bg-slate-50 px-2 text-sm text-slate-900 focus:border-blue-400 focus:bg-white focus:outline-none"
-                onChange={(event) => setFilterBookId(event.target.value)}
-                value={filterBookId}
-              >
-                <option value="">全部书籍</option>
-                {data.books.map((book) => (
-                  <option key={book.id} value={book.id}>
-                    {book.title}
-                  </option>
-                ))}
-              </select>
+              <label>
+                <span className="sr-only">筛选日期</span>
+                <input
+                  autoComplete="off"
+                  className="h-9 rounded-lg border border-slate-200 bg-slate-50 px-2 text-sm text-slate-900 focus:border-blue-400 focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-100"
+                  name="study-trail-filter-date"
+                  onChange={(event) => setFilterDate(event.target.value)}
+                  type="date"
+                  value={filterDate}
+                />
+              </label>
+              <label>
+                <span className="sr-only">筛选书籍</span>
+                <select
+                  autoComplete="off"
+                  className="h-9 rounded-lg border border-slate-200 bg-slate-50 px-2 text-sm text-slate-900 focus:border-blue-400 focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-100"
+                  name="study-trail-filter-book"
+                  onChange={(event) => setFilterBookId(event.target.value)}
+                  value={filterBookId}
+                >
+                  <option value="">全部书籍</option>
+                  {data.books.map((book) => (
+                    <option key={book.id} value={book.id}>
+                      {book.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <label className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 text-sm text-slate-700">
                 <input
                   checked={onlyWithImages}
+                  name="study-trail-filter-images"
                   onChange={(event) => setOnlyWithImages(event.target.checked)}
                   type="checkbox"
                 />
@@ -284,68 +291,27 @@ export const RecordsView = memo(function RecordsView({
                       const linkedBook = record.bookId ? booksById.get(record.bookId) ?? null : null;
                       const color = linkedBook ? getBookColor(linkedBook) : null;
                       const isEditing = editingId === record.id;
-                      const label = planLabel(record);
+                      const label = getPlanLabel(data, record);
 
                       return (
                         <article
-                          className="rounded-xl border border-slate-200 bg-slate-50/50 p-3 transition hover:border-slate-300 hover:bg-white hover:shadow-soft"
+                          className="deferred-list-item rounded-xl border border-slate-200 bg-slate-50/50 p-3 transition-colors hover:border-slate-300 hover:bg-white"
                           key={record.id}
                         >
                           {isEditing ? (
-                            <form className="space-y-3" onSubmit={(event) => submitEdit(event, record)}>
-                              <input
-                                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-950 focus:border-blue-400 focus:outline-none"
-                                onChange={(event) => setEditingTitle(event.target.value)}
-                                value={editingTitle}
-                              />
-                              <textarea
-                                className="min-h-[72px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-950 focus:border-blue-400 focus:outline-none"
-                                onChange={(event) => setEditingNote(event.target.value)}
-                                value={editingNote}
-                              />
-                              <div className="grid gap-2 sm:grid-cols-2">
-                                <select
-                                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-950 focus:border-blue-400 focus:outline-none"
-                                  onChange={(event) => setEditingBookId(event.target.value)}
-                                  value={editingBookId}
-                                >
-                                  <option value="">不关联书籍</option>
-                                  {data.books.map((book) => (
-                                    <option key={book.id} value={book.id}>
-                                      {book.title}
-                                    </option>
-                                  ))}
-                                </select>
-                                <select
-                                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-950 focus:border-blue-400 focus:outline-none"
-                                  onChange={(event) => setEditingPlanRef(event.target.value)}
-                                  value={editingPlanRef}
-                                >
-                                  <option value="">不关联计划</option>
-                                  {editingPlanOptions.map((option) => (
-                                    <option key={option.id} value={option.id}>
-                                      {option.tag} · {option.label}
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
-                              <div className="flex gap-2">
-                                <button
-                                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-slate-950 px-3 py-2 text-sm font-semibold text-white"
-                                  type="submit"
-                                >
-                                  <Save className="h-4 w-4" />
-                                  保存
-                                </button>
-                                <button
-                                  className="inline-flex flex-1 items-center justify-center rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700"
-                                  onClick={() => setEditingId(null)}
-                                  type="button"
-                                >
-                                  取消
-                                </button>
-                              </div>
-                            </form>
+                            <StudyRecordEditForm
+                              assetsById={assetsById}
+                              data={data}
+                              onCancel={() => setEditingId(null)}
+                              onPreviewAsset={setPreviewAssetId}
+                              onSave={async (...args) => {
+                                const saved = await onUpdateStudyRecord(...args);
+                                if (saved) setEditingId(null);
+                                return saved;
+                              }}
+                              record={record}
+                              titleSuggestions={titleSuggestions}
+                            />
                           ) : (
                             <>
                               <div className="flex items-start justify-between gap-3">
@@ -356,13 +322,11 @@ export const RecordsView = memo(function RecordsView({
                                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
                                     {linkedBook && color ? (
                                       <a
-                                        className="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-medium transition hover:-translate-y-0.5"
+                                        className="inline-flex min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 font-medium transition-transform hover:-translate-y-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-200"
                                         href={buildBookHref(linkedBook.id)}
-                                        onClick={(event) => {
-                                          if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                                          event.preventDefault();
-                                          onNavigate(buildBookHref(linkedBook.id));
-                                        }}
+                                        onClick={(event) =>
+                                          handleBookLink(event, buildBookHref(linkedBook.id))
+                                        }
                                         style={{
                                           backgroundColor: color.soft,
                                           borderColor: color.border,
@@ -370,18 +334,18 @@ export const RecordsView = memo(function RecordsView({
                                         }}
                                       >
                                         <span
-                                          className="h-1.5 w-1.5 rounded-full"
+                                          className="h-1.5 w-1.5 shrink-0 rounded-full"
                                           style={{ backgroundColor: color.solid }}
                                         />
-                                        {linkedBook.title}
+                                        <span className="truncate">{linkedBook.title}</span>
                                       </a>
                                     ) : (
                                       <span>未关联书籍</span>
                                     )}
                                     {label ? (
-                                      <span className="inline-flex items-center gap-1 rounded-md bg-white px-1.5 py-0.5 text-slate-500">
-                                        <Link2 className="h-3 w-3" />
-                                        {label}
+                                      <span className="inline-flex min-w-0 items-center gap-1 rounded-md bg-white px-1.5 py-0.5 text-slate-500">
+                                        <Link2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                        <span className="truncate">{label}</span>
                                       </span>
                                     ) : null}
                                   </div>
@@ -389,26 +353,28 @@ export const RecordsView = memo(function RecordsView({
                                 <div className="flex shrink-0 gap-1">
                                   <button
                                     aria-label="编辑学习足迹"
-                                    className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-white hover:text-slate-950"
-                                    onClick={() => startEditing(record)}
+                                    className="touch-target flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-white hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-200"
+                                    onClick={() => setEditingId(record.id)}
                                     type="button"
                                   >
-                                    <Edit3 className="h-4 w-4" />
+                                    <Edit3 className="h-4 w-4" aria-hidden="true" />
                                   </button>
                                   <button
                                     aria-label="删除学习足迹"
-                                    className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-white hover:text-rose-600"
+                                    className="touch-target flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-white hover:text-rose-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-200"
                                     onClick={() => onDeleteStudyRecord(record.id)}
                                     type="button"
                                   >
-                                    <Trash2 className="h-4 w-4" />
+                                    <Trash2 className="h-4 w-4" aria-hidden="true" />
                                   </button>
                                 </div>
                               </div>
                               {record.note ? (
-                                <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-600">
-                                  {record.note}
-                                </p>
+                                <MarkdownText
+                                  className="mt-2 text-sm leading-6 text-slate-600"
+                                  onNavigate={onNavigate}
+                                  text={record.note}
+                                />
                               ) : null}
                               {record.assetIds.length > 0 ? (
                                 <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4 xl:grid-cols-6">
@@ -418,14 +384,14 @@ export const RecordsView = memo(function RecordsView({
                                     return (
                                       <button
                                         aria-label={`预览 ${asset.originalName}`}
-                                        className="group aspect-square overflow-hidden rounded-lg border border-slate-200 bg-white"
+                                        className="group aspect-square overflow-hidden rounded-lg border border-slate-200 bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"
                                         key={assetId}
                                         onClick={() => setPreviewAssetId(assetId)}
                                         type="button"
                                       >
                                         <img
                                           alt={asset.originalName}
-                                          className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                                          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                                           height={160}
                                           loading="lazy"
                                           src={assetUrl(asset.id, "thumb")}
@@ -446,7 +412,7 @@ export const RecordsView = memo(function RecordsView({
               ))
             ) : (
               <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-10 text-center">
-                <Camera className="mx-auto h-8 w-8 text-slate-300" />
+                <Camera className="mx-auto h-8 w-8 text-slate-300" aria-hidden="true" />
                 <p className="mt-2 text-sm text-slate-500">还没有符合条件的学习足迹。</p>
               </div>
             )}
@@ -455,27 +421,55 @@ export const RecordsView = memo(function RecordsView({
       </section>
 
       {previewAsset ? (
-        <div
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
-          role="dialog"
+        <AccessibleDialog
+          ariaLabel={`图片预览：${previewAsset.originalName}`}
+          onClose={() => setPreviewAssetId(null)}
+          overlayClassName="bg-slate-950/75"
+          panelClassName="w-full max-w-5xl rounded-xl bg-white p-2 shadow-panel"
         >
-          <div className="relative max-h-full max-w-5xl overflow-hidden rounded-xl bg-white p-2 shadow-panel">
+          <figure className="relative m-0 flex min-h-0 flex-col items-center">
             <button
               aria-label="关闭预览"
-              className="absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-lg bg-white/90 text-slate-600 shadow-sm transition hover:bg-white hover:text-slate-950"
+              className="touch-target absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-lg bg-white/90 text-slate-600 shadow-sm transition-colors hover:bg-white hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-300"
               onClick={() => setPreviewAssetId(null)}
               type="button"
             >
-              <X className="h-4 w-4" />
+              <X className="h-4 w-4" aria-hidden="true" />
             </button>
+            {previewAssetIds.length > 1 ? (
+              <>
+                <button
+                  aria-label="上一张图片"
+                  className="touch-target absolute left-3 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-slate-700 shadow-sm transition hover:bg-white hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300"
+                  onClick={() => showPreviewAt(previewIndex - 1)}
+                  type="button"
+                >
+                  <ChevronLeft className="h-5 w-5" aria-hidden="true" />
+                </button>
+                <button
+                  aria-label="下一张图片"
+                  className="touch-target absolute right-3 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-slate-700 shadow-sm transition hover:bg-white hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300"
+                  onClick={() => showPreviewAt(previewIndex + 1)}
+                  type="button"
+                >
+                  <ChevronRight className="h-5 w-5" aria-hidden="true" />
+                </button>
+                <div
+                  aria-live="polite"
+                  className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full bg-slate-950/70 px-3 py-1 text-xs font-semibold tabular-nums text-white"
+                >
+                  {previewIndex + 1} / {previewAssetIds.length}
+                </div>
+              </>
+            ) : null}
             <img
               alt={previewAsset.originalName}
-              className="max-h-[86vh] max-w-[92vw] rounded-lg object-contain"
+              className="max-h-[calc(100dvh-3rem)] max-w-full rounded-lg object-contain"
               src={assetUrl(previewAsset.id, "original")}
             />
-          </div>
-        </div>
+            <figcaption className="sr-only">{previewAsset.originalName}</figcaption>
+          </figure>
+        </AccessibleDialog>
       ) : null}
     </div>
   );

@@ -204,7 +204,7 @@ export const DateDrawer = memo(function DateDrawer({
               <label className="block text-xs font-medium text-slate-600">
                 计划内容
                 <input
-                  className="mt-2 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-950 transition focus:border-emerald-400 focus:outline-none"
+                  className="mt-2 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-950 transition focus:border-emerald-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-100"
                   onChange={(e) => setNewPlanTitle(e.target.value)}
                   placeholder="例如：背英语单词 100 个"
                   value={newPlanTitle}
@@ -214,7 +214,7 @@ export const DateDrawer = memo(function DateDrawer({
                 <label className="block text-xs font-medium text-slate-600">
                   关联
                   <select
-                    className="mt-2 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-950 transition focus:border-emerald-400 focus:outline-none"
+                    className="mt-2 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-950 transition focus:border-emerald-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-100"
                     onChange={(e) => setNewPlanBookId(e.target.value)}
                     value={newPlanBookId}
                   >
@@ -307,12 +307,18 @@ export const DateDrawer = memo(function DateDrawer({
                     onSubmit={(e) => submitPlanEdit(e, plan.id)}
                   >
                     <input
-                      className="w-full rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-950 focus:border-blue-400 focus:bg-white focus:outline-none"
+                      aria-label="修改计划内容"
+                      autoComplete="off"
+                      className="w-full rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-950 focus:border-blue-400 focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-100"
+                      name={`drawer-plan-title-${plan.id}`}
                       onChange={(e) => setEditingTitle(e.target.value)}
                       value={editingTitle}
                     />
                     <select
-                      className="mt-2 w-full rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-950 focus:border-blue-400 focus:bg-white focus:outline-none"
+                      aria-label="修改关联书籍"
+                      autoComplete="off"
+                      className="mt-2 w-full rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-950 focus:border-blue-400 focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-100"
+                      name={`drawer-plan-book-${plan.id}`}
                       onChange={(e) => setEditingBookId(e.target.value)}
                       value={editingBookId}
                     >

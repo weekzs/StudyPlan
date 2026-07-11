@@ -1,4 +1,4 @@
-import { Edit3, Repeat2, Trash2 } from "lucide-react";
+import { Edit3, Repeat2, Star, Trash2 } from "lucide-react";
 import { memo, useMemo, useState, type FormEvent } from "react";
 import type { Book, RecurringPlan, RecurringPlanLog } from "../types";
 import { daysUntil, todayString } from "../lib/date";
@@ -10,6 +10,7 @@ type Props = {
   logs: RecurringPlanLog[];
   onAddPlan: (title: string, bookId: string | null) => Promise<boolean>;
   onToggleActive: (planId: string) => void;
+  onToggleImportant: (planId: string) => void;
   onUpdatePlan: (planId: string, title: string, bookId: string | null) => Promise<boolean>;
   onDeletePlan: (planId: string) => void;
 };
@@ -20,6 +21,7 @@ export const RecurringPlanPanel = memo(function RecurringPlanPanel({
   logs,
   onAddPlan,
   onToggleActive,
+  onToggleImportant,
   onUpdatePlan,
   onDeletePlan,
 }: Props) {
@@ -66,7 +68,11 @@ export const RecurringPlanPanel = memo(function RecurringPlanPanel({
   const [editingTitle, setEditingTitle] = useState("");
   const [editingBookId, setEditingBookId] = useState("");
   const activeCount = plans.filter((p) => p.isActive).length;
-  const sortedPlans = plans.slice().sort((a, b) => Number(b.isActive) - Number(a.isActive));
+  const sortedPlans = plans.slice().sort((a, b) => {
+    if (a.isActive !== b.isActive) return Number(b.isActive) - Number(a.isActive);
+    if (a.isImportant !== b.isImportant) return Number(b.isImportant) - Number(a.isImportant);
+    return a.createdAt.localeCompare(b.createdAt);
+  });
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -164,13 +170,25 @@ export const RecurringPlanPanel = memo(function RecurringPlanPanel({
                   key={plan.id}
                   onSubmit={(e) => submitEdit(e, plan.id)}
                 >
+                  <label className="sr-only" htmlFor={`habit-edit-title-${plan.id}`}>
+                    修改习惯内容
+                  </label>
                   <input
+                    autoComplete="off"
                     className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-950 transition focus:border-blue-400"
+                    id={`habit-edit-title-${plan.id}`}
+                    name={`habit-edit-title-${plan.id}`}
                     onChange={(e) => setEditingTitle(e.target.value)}
                     value={editingTitle}
                   />
+                  <label className="sr-only" htmlFor={`habit-edit-book-${plan.id}`}>
+                    修改关联书籍
+                  </label>
                   <select
+                    autoComplete="off"
                     className="mt-2 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-950 transition focus:border-blue-400"
+                    id={`habit-edit-book-${plan.id}`}
+                    name={`habit-edit-book-${plan.id}`}
                     onChange={(e) => setEditingBookId(e.target.value)}
                     value={editingBookId}
                   >
@@ -259,6 +277,19 @@ export const RecurringPlanPanel = memo(function RecurringPlanPanel({
                   </div>
                 </div>
                 <div className="flex shrink-0 gap-1">
+                  <button
+                    aria-label={plan.isImportant ? "取消重要习惯" : "标为重要习惯"}
+                    className={`flex h-8 w-8 items-center justify-center rounded-md transition ${
+                      plan.isImportant
+                        ? "bg-amber-50 text-amber-600 hover:bg-amber-100"
+                        : "text-slate-400 hover:bg-amber-50 hover:text-amber-600"
+                    }`}
+                    onClick={() => onToggleImportant(plan.id)}
+                    title={plan.isImportant ? "取消重要" : "标为重要"}
+                    type="button"
+                  >
+                    <Star className={`h-4 w-4 ${plan.isImportant ? "fill-current" : ""}`} />
+                  </button>
                   <button
                     aria-label="编辑每日习惯"
                     className="flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition hover:bg-slate-100 hover:text-slate-950"

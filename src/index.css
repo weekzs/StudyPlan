@@ -41,6 +41,30 @@ body {
     "Segoe UI Emoji";
 }
 
+.accessible-dialog-overlay {
+  padding:
+    calc(1rem + env(safe-area-inset-top))
+    calc(1rem + env(safe-area-inset-right))
+    calc(1rem + env(safe-area-inset-bottom))
+    calc(1rem + env(safe-area-inset-left));
+  overscroll-behavior: contain;
+}
+
+.accessible-dialog-panel {
+  max-height: calc(100vh - 2rem);
+  max-height: calc(
+    100dvh - 2rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)
+  );
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Let the browser defer off-screen list paint while retaining a stable scroll estimate. */
+.deferred-list-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 180px;
+}
+
 /* 让 form 控件继承字体（很多浏览器默认 textarea/input 会用系统等宽，导致中文字体不一致） */
 input,
 textarea,
@@ -92,6 +116,17 @@ a,
 label[for],
 summary {
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: rgba(51, 65, 85, 0.14);
+}
+
+@media (pointer: coarse) {
+  .touch-target,
+  button[aria-label],
+  a[aria-label] {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 
 button:disabled,
@@ -131,7 +166,7 @@ input[type="date"]:hover::-webkit-calendar-picker-indicator {
 /* ────────────────────────────────────────────────────────
    按钮按压 / 浮起反馈（轻量、统一）
    ──────────────────────────────────────────────────────── */
-button:not(:disabled):active,
+button:not(:disabled):not([class*="-translate-"]):active,
 [role="button"]:not([aria-disabled="true"]):active {
   transform: scale(0.97);
 }
@@ -347,29 +382,46 @@ button.float-card-sm:not(:disabled):active {
   *,
   *::before,
   *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
-  }
-
-  .float-card,
-  .float-card-sm,
-  button:not(:disabled) {
-    transition: none;
+    transition-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
   }
 
   .float-card:hover,
   .float-card-sm:hover,
-  button:not(:disabled):active {
-    transform: none;
+  button:not(:disabled):not([class*="-translate-"]):active,
+  [role="button"]:not([aria-disabled="true"]):active,
+  [class*="hover:-translate"]:hover,
+  [class*="group-hover:scale"] {
+    transform: none !important;
   }
 
+  .page-fade-in,
   .animate-toast,
   .animate-drawer,
+  .animate-drawer-out,
+  .animate-overlay,
+  .animate-overlay-out,
   .animate-modal,
+  .animate-modal-out,
   .animate-number,
   .animate-saving,
   .animate-dot-pulse,
   .progress-shimmer {
-    animation: none;
+    animation: none !important;
+  }
+
+  body {
+    background-attachment: scroll;
+  }
+}
+
+@media print {
+  .deferred-list-item {
+    content-visibility: visible;
+    contain-intrinsic-size: none;
   }
 }
 

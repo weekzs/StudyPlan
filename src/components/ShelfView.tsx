@@ -5,6 +5,7 @@ import {
   CalendarDays,
   ChevronDown,
   Folder,
+  StickyNote,
   TrendingUp,
 } from "lucide-react";
 import { memo, useMemo, useState } from "react";
@@ -64,15 +65,18 @@ type Props = {
   onEditBook: (bookId: string) => void;
   onGoTimeline: () => void;
   onGoCalendar: () => void;
+  onGoNotes: (category?: string | null) => void;
 };
 
 export const ShelfView = memo(function ShelfView({
+  data,
   stats,
   onAddBook,
   onSelectBook,
   onEditBook,
   onGoTimeline,
   onGoCalendar,
+  onGoNotes,
 }: Props) {
   // 已有分类（用于自动补全）
   const existingCategories = useMemo(() => {
@@ -106,6 +110,26 @@ export const ShelfView = memo(function ShelfView({
     });
     return entries;
   }, [stats]);
+
+  const notesByCategory = useMemo(() => {
+    const booksById = new Map(data.books.map((book) => [book.id, book]));
+    const map = new Map<string, typeof data.notes>();
+    for (const note of data.notes) {
+      if (note.isArchived || !note.bookId) continue;
+      const book = booksById.get(note.bookId);
+      const key = book?.category && book.category.trim() ? book.category.trim() : UNCATEGORIZED;
+      const list = map.get(key) ?? [];
+      list.push(note);
+      map.set(key, list);
+    }
+    for (const [key, value] of map) {
+      map.set(
+        key,
+        value.slice().sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)),
+      );
+    }
+    return map;
+  }, [data.books, data.notes]);
 
   // 折叠状态：默认全部展开
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -182,6 +206,7 @@ export const ShelfView = memo(function ShelfView({
               const isUncat = groupKey === UNCATEGORIZED;
               const label = isUncat ? "未分类" : groupKey;
               const isCollapsed = collapsed.has(groupKey);
+              const groupNotes = notesByCategory.get(groupKey) ?? [];
               const totalPercent = Math.round(
                 items.reduce((acc, s) => acc + s.progressPercent, 0) / items.length,
               );
@@ -219,6 +244,12 @@ export const ShelfView = memo(function ShelfView({
                       </div>
                       <div className="mt-0.5 text-[11px] text-slate-500">
                         平均进度 {totalPercent}%
+                        {groupNotes.length > 0 ? (
+                          <span className="ml-2 inline-flex items-center gap-1 text-indigo-600">
+                            <StickyNote className="h-3 w-3" aria-hidden="true" />
+                            {groupNotes.length} 条笔记
+                          </span>
+                        ) : null}
                       </div>
                     </div>
                     <ChevronDown
@@ -230,6 +261,42 @@ export const ShelfView = memo(function ShelfView({
 
                   {!isCollapsed ? (
                     <div className="space-y-2 border-t border-slate-100 bg-slate-50/30 p-3">
+                      {groupNotes.length > 0 ? (
+                        <div className="rounded-lg border border-indigo-100 bg-indigo-50/50 px-3 py-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700">
+                              <StickyNote className="h-3.5 w-3.5" aria-hidden="true" />
+                              分类笔记
+                            </div>
+                            <button
+                              className="text-xs font-semibold text-indigo-700 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300"
+                              onClick={() => onGoNotes(isUncat ? "未分类" : groupKey)}
+                              type="button"
+                            >
+                              查看更多
+                            </button>
+                          </div>
+                          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                            {groupNotes.slice(0, 2).map((note) => (
+                              <button
+                                className="min-w-0 rounded-md bg-white/80 px-2 py-1.5 text-left text-xs transition hover:-translate-y-0.5 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300"
+                                key={note.id}
+                                onClick={() => onGoNotes(isUncat ? "未分类" : groupKey)}
+                                type="button"
+                              >
+                                <div className="truncate font-semibold text-slate-900">
+                                  {note.title}
+                                </div>
+                                {note.body ? (
+                                  <div className="mt-0.5 truncate text-slate-500">
+                                    {note.body}
+                                  </div>
+                                ) : null}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ) : null}
                       {items.map((item) => (
                         <BookCard
                           key={item.book.id}

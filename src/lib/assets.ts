@@ -1,8 +1,27 @@
 import type { StudyAsset } from "../types";
 
-export const MAX_STUDY_RECORD_FILES = 6;
 export const MAX_ASSET_SIZE = 10 * 1024 * 1024;
 export const ACCEPTED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
+export const ASSET_UPLOAD_CONCURRENCY = 3;
+const ASSET_REQUEST_TIMEOUT_MS = 60_000;
+
+async function fetchAsset(input: RequestInfo | URL, init: RequestInit = {}) {
+  const controller = new AbortController();
+  const timeoutId = globalThis.setTimeout(
+    () => controller.abort(),
+    ASSET_REQUEST_TIMEOUT_MS,
+  );
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new Error("图片服务响应超时，请检查网络后重试。");
+    }
+    throw error;
+  } finally {
+    globalThis.clearTimeout(timeoutId);
+  }
+}
 
 export function assetUrl(assetId: string, variant: "thumb" | "original" = "thumb"): string {
   return `/api/assets/${encodeURIComponent(assetId)}/${variant}`;
@@ -75,7 +94,7 @@ export async function uploadStudyAsset(file: File): Promise<StudyAsset> {
   formData.append("file", file);
   formData.append("thumb", thumbnail, `${file.name.replace(/\.[^.]+$/, "")}.thumb.jpg`);
 
-  const response = await fetch("/api/assets", {
+  const response = await fetchAsset("/api/assets", {
     method: "POST",
     body: formData,
   });
@@ -89,7 +108,7 @@ export async function uploadStudyAsset(file: File): Promise<StudyAsset> {
 }
 
 export async function deleteStudyAsset(assetId: string): Promise<void> {
-  const response = await fetch(`/api/assets/${encodeURIComponent(assetId)}`, {
+  const response = await fetchAsset(`/api/assets/${encodeURIComponent(assetId)}`, {
     method: "DELETE",
   });
 
@@ -97,4 +116,54 @@ export async function deleteStudyAsset(assetId: string): Promise<void> {
     const body = (await response.json().catch(() => null)) as { message?: string } | null;
     throw new Error(body?.message ?? `图片删除失败（${response.status}）。`);
   }
+}
+
+export async function rollbackStudyAssets(assets: readonly StudyAsset[]): Promise<void> {
+  await Promise.allSettled(assets.map((asset) => deleteStudyAsset(asset.id)));
+}
+
+export async function uploadStudyAssets(
+  files: readonly File[],
+  onProgress?: (completed: number, total: number) => void,
+): Promise<StudyAsset[]> {
+  if (files.length === 0) return [];
+
+  const uploaded: Array<{ asset: StudyAsset; index: number }> = [];
+  let nextIndex = 0;
+  let completed = 0;
+  let firstError: Error | null = null;
+
+  async function worker() {
+    while (!firstError) {
+      const index = nextIndex;
+      nextIndex += 1;
+      if (index >= files.length) return;
+
+      try {
+        const asset = await uploadStudyAsset(files[index]);
+        uploaded.push({ asset, index });
+      } catch (error) {
+        firstError = error instanceof Error ? error : new Error("图片上传失败，请重试。");
+      } finally {
+        completed += 1;
+        onProgress?.(completed, files.length);
+      }
+    }
+  }
+
+  await Promise.all(
+    Array.from(
+      { length: Math.min(ASSET_UPLOAD_CONCURRENCY, files.length) },
+      () => worker(),
+    ),
+  );
+
+  if (firstError) {
+    await rollbackStudyAssets(uploaded.map(({ asset }) => asset));
+    throw firstError;
+  }
+
+  return uploaded
+    .sort((left, right) => left.index - right.index)
+    .map(({ asset }) => asset);
 }

@@ -89,7 +89,7 @@ export const RoundsHistory = memo(function RoundsHistory({ rounds, color, totalP
               {round.maxPage > 0 ? (
                 <div className="mt-2 h-1 overflow-hidden rounded-full bg-slate-100">
                   <div
-                    className="h-full rounded-full transition-all"
+                    className="h-full rounded-full transition-[width]"
                     style={{
                       width: `${Math.min(100, Math.round((round.maxPage / totalPages) * 100))}%`,
                       backgroundColor: color.solid,

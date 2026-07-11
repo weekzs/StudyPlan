@@ -4,6 +4,8 @@ import {
   BookOpen,
   CalendarCheck2,
   Camera,
+  ChevronDown,
+  ChevronRight,
   CheckCircle2,
   Edit3,
   Images,
@@ -12,6 +14,7 @@ import {
   Plus,
   Repeat2,
   Save,
+  Star,
   Trash2,
   X,
 } from "lucide-react";
@@ -23,7 +26,7 @@ import {
   type FormEvent,
   type MouseEvent,
 } from "react";
-import type { AppData, BookStats, DailyPlan } from "../types";
+import type { AppData, BookStats, DailyPlan, StudyRecordProgress } from "../types";
 import { assetUrl } from "../lib/assets";
 import { addDays, formatShortDate } from "../lib/date";
 import {
@@ -35,6 +38,8 @@ import {
   getStudyRecordsForDate,
 } from "../lib/progress";
 import { buildBookHref, buildHref } from "../lib/router";
+import { AccessibleDialog } from "./AccessibleDialog";
+import { MarkdownText } from "./MarkdownText";
 import { RecordComposer } from "./RecordComposer";
 
 type Props = {
@@ -47,8 +52,10 @@ type Props = {
   onAddPlan: (date: string, title: string, bookId: string | null) => Promise<boolean>;
   onUpdatePlan: (planId: string, title: string, bookId: string | null) => Promise<boolean>;
   onTogglePlan: (planId: string) => void;
+  onTogglePlanImportant: (planId: string) => void;
   onDeletePlan: (planId: string) => void;
   onToggleRecurringPlan: (planId: string, date: string) => void;
+  onToggleRecurringPlanImportant: (planId: string) => void;
   onSaveProgress: (
     bookId: string,
     date: string,
@@ -63,6 +70,7 @@ type Props = {
     dailyPlanId: string | null,
     recurringPlanId: string | null,
     assets: AppData["studyAssets"],
+    progress?: StudyRecordProgress | null,
   ) => Promise<boolean>;
 };
 
@@ -72,6 +80,16 @@ type TrailDefaults = {
   bookId: string | null;
   planRef: string;
   title: string;
+};
+
+type TaskItem = {
+  id: string;
+  kind: "daily" | "habit";
+  title: string;
+  bookId: string | null;
+  isDone: boolean;
+  isImportant: boolean;
+  createdAt: string;
 };
 
 function formatEntrySummary(dailyPages: number, page: number, isManual: boolean) {
@@ -100,8 +118,10 @@ export const DayWorkspace = memo(function DayWorkspace({
   onAddPlan,
   onUpdatePlan,
   onTogglePlan,
+  onTogglePlanImportant,
   onDeletePlan,
   onToggleRecurringPlan,
+  onToggleRecurringPlanImportant,
   onSaveProgress,
   onAddStudyRecord,
 }: Props) {
@@ -116,6 +136,8 @@ export const DayWorkspace = memo(function DayWorkspace({
   const [draftDelta, setDraftDelta] = useState("");
   const [progressError, setProgressError] = useState("");
   const [isTrailComposerOpen, setIsTrailComposerOpen] = useState(false);
+  const [isProgressEditorOpen, setIsProgressEditorOpen] = useState(false);
+  const [completedTasksOpen, setCompletedTasksOpen] = useState(false);
   const [trailDefaults, setTrailDefaults] = useState<TrailDefaults>({
     bookId: initialBookId ?? null,
     planRef: "",
@@ -185,6 +207,34 @@ export const DayWorkspace = memo(function DayWorkspace({
     () => stats.filter((item) => item.completionDate === date),
     [stats, date],
   );
+  const taskItems = useMemo<TaskItem[]>(() => {
+    const habits: TaskItem[] = recurringDayPlans.map((plan) => ({
+      id: plan.id,
+      kind: "habit",
+      title: plan.title,
+      bookId: plan.bookId,
+      isDone: Boolean(getRecurringPlanLog(data.recurringPlanLogs, plan.id, date)?.isDone),
+      isImportant: Boolean(plan.isImportant),
+      createdAt: plan.createdAt,
+    }));
+    const plans: TaskItem[] = dayPlans.map((plan) => ({
+      id: plan.id,
+      kind: "daily",
+      title: plan.title,
+      bookId: plan.bookId,
+      isDone: plan.isDone,
+      isImportant: Boolean(plan.isImportant),
+      createdAt: plan.createdAt,
+    }));
+
+    return [...habits, ...plans].sort((left, right) => {
+      if (left.isDone !== right.isDone) return left.isDone ? 1 : -1;
+      if (left.isImportant !== right.isImportant) return left.isImportant ? -1 : 1;
+      return left.createdAt.localeCompare(right.createdAt);
+    });
+  }, [data.recurringPlanLogs, date, dayPlans, recurringDayPlans]);
+  const pendingTasks = taskItems.filter((task) => !task.isDone);
+  const completedTasks = taskItems.filter((task) => task.isDone);
   const titleSuggestions = useMemo(() => {
     const values = [
       ...dayPlans.map((plan) => plan.title),
@@ -315,21 +365,200 @@ export const DayWorkspace = memo(function DayWorkspace({
     );
   }
 
+  function toggleTask(task: TaskItem) {
+    if (task.kind === "habit") {
+      onToggleRecurringPlan(task.id, date);
+      return;
+    }
+    onTogglePlan(task.id);
+  }
+
+  function toggleImportant(task: TaskItem) {
+    if (task.kind === "habit") {
+      onToggleRecurringPlanImportant(task.id);
+      return;
+    }
+    onTogglePlanImportant(task.id);
+  }
+
+  function openTaskTrailComposer(task: TaskItem) {
+    openTrailComposer({
+      bookId: task.bookId,
+      planRef: task.kind === "habit" ? `habit:${task.id}` : `daily:${task.id}`,
+      title: task.title,
+    });
+  }
+
+  function renderTaskRow(task: TaskItem) {
+    const isEditing = task.kind === "daily" && editingPlanId === task.id;
+    if (isEditing) {
+      return (
+        <form
+          className="rounded-xl border border-slate-200 bg-slate-50/80 p-3"
+          key={`edit-${task.kind}-${task.id}`}
+          onSubmit={(event) => submitPlanEdit(event, task.id)}
+        >
+          <label className="sr-only" htmlFor={`edit-plan-title-${task.id}`}>
+            修改计划内容
+          </label>
+          <input
+            autoComplete="off"
+            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-950 focus:border-blue-400"
+            id={`edit-plan-title-${task.id}`}
+            name={`edit-plan-title-${task.id}`}
+            onChange={(event) => setEditingTitle(event.target.value)}
+            value={editingTitle}
+          />
+          <label className="sr-only" htmlFor={`edit-plan-book-${task.id}`}>
+            修改关联书籍
+          </label>
+          <select
+            autoComplete="off"
+            className="mt-2 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-950 focus:border-blue-400"
+            id={`edit-plan-book-${task.id}`}
+            name={`edit-plan-book-${task.id}`}
+            onChange={(event) => setEditingBookId(event.target.value)}
+            value={editingBookId}
+          >
+            <option value="">通用计划</option>
+            {data.books.map((book) => (
+              <option key={book.id} value={book.id}>
+                {book.title}
+              </option>
+            ))}
+          </select>
+          <div className="mt-2 flex gap-2">
+            <button className="flex-1 rounded-lg bg-slate-950 px-3 py-2 text-sm font-semibold text-white" type="submit">
+              保存
+            </button>
+            <button
+              className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700"
+              onClick={() => setEditingPlanId(null)}
+              type="button"
+            >
+              取消
+            </button>
+          </div>
+        </form>
+      );
+    }
+
+    return (
+      <div
+        className={`group flex min-w-0 items-center gap-2 rounded-xl border px-3 py-2.5 transition hover:-translate-y-0.5 ${
+          task.isDone
+            ? "border-slate-200 bg-slate-50/75 text-slate-500"
+            : task.isImportant
+              ? "border-amber-200 bg-amber-50/45 hover:bg-amber-50"
+              : "border-slate-200 bg-white hover:border-slate-300 hover:shadow-soft"
+        }`}
+        key={`${task.kind}-${task.id}`}
+      >
+        <button
+          aria-label={task.isDone ? `取消完成：${task.title}` : `完成：${task.title}`}
+          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition ${
+            task.isDone
+              ? "border-emerald-600 bg-emerald-600 text-white"
+              : "border-slate-300 bg-white text-transparent hover:border-emerald-500 hover:text-emerald-600"
+          }`}
+          onClick={() => toggleTask(task)}
+          type="button"
+        >
+          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+        </button>
+
+        <div className="min-w-0 flex-1">
+          <div
+            className={`truncate text-sm font-semibold ${
+              task.isDone ? "text-slate-500 line-through" : "text-slate-950"
+            }`}
+          >
+            {task.title}
+          </div>
+          <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-slate-500">
+            {task.kind === "habit" ? (
+              <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-700">
+                <Repeat2 className="h-3 w-3" aria-hidden="true" />
+                每日
+              </span>
+            ) : (
+              <span className="inline-flex items-center rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-600">
+                当天
+              </span>
+            )}
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              {renderBookMeta(task.bookId)}
+            </span>
+          </div>
+        </div>
+
+        <button
+          aria-label={task.isImportant ? `取消星标：${task.title}` : `星标重要：${task.title}`}
+          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition ${
+            task.isImportant
+              ? "bg-amber-50 text-amber-600 hover:bg-amber-100"
+              : "text-slate-400 hover:bg-amber-50 hover:text-amber-600"
+          }`}
+          onClick={() => toggleImportant(task)}
+          title={task.isImportant ? "取消重要" : "标为重要"}
+          type="button"
+        >
+          <Star className={`h-4 w-4 ${task.isImportant ? "fill-current" : ""}`} aria-hidden="true" />
+        </button>
+        <button
+          aria-label={`为 ${task.title} 添加学习足迹`}
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-blue-50 hover:text-blue-700"
+          onClick={() => openTaskTrailComposer(task)}
+          title="添加足迹"
+          type="button"
+        >
+          <Camera className="h-4 w-4" aria-hidden="true" />
+        </button>
+
+        {task.kind === "daily" ? (
+          <>
+            <button
+              aria-label={`编辑计划：${task.title}`}
+              className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-950 sm:flex"
+              onClick={() => {
+                const plan = dayPlans.find((item) => item.id === task.id);
+                if (plan) startEditingPlan(plan);
+              }}
+              type="button"
+            >
+              <Edit3 className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button
+              aria-label={`删除计划：${task.title}`}
+              className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 sm:flex"
+              onClick={() => onDeletePlan(task.id)}
+              type="button"
+            >
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
-      <header className="float-card rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-soft backdrop-blur sm:p-5">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+      <header className="rounded-2xl border border-slate-200/80 bg-white/95 px-4 py-3 shadow-soft backdrop-blur sm:px-5">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-sm font-semibold text-blue-700">
               <CalendarCheck2 className="h-4 w-4" aria-hidden="true" />
               {date === today ? "今天工作台" : "日期工作台"}
             </div>
-            <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">
-              {formatShortDate(date)}
-            </h1>
-            <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-500">
-              先打勾，再记录页数；需要留下图片或备注时，给计划补一条学习足迹。
-            </p>
+            <div className="mt-1 flex flex-wrap items-end gap-x-3 gap-y-1">
+              <h1 className="text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">
+                {formatShortDate(date)}
+              </h1>
+              <p className="pb-1 text-sm text-slate-500">
+                待办 {pendingTasks.length} · 已完成 {completedTasks.length} · 阅读 {totalPages} 页
+              </p>
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <a
@@ -360,14 +589,14 @@ export const DayWorkspace = memo(function DayWorkspace({
           </div>
         </div>
 
-        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+        <div className="mt-3 flex flex-wrap gap-2">
           {[
             { label: "计划完成", value: `${completedPlanCount}/${totalPlanCount}`, tone: "emerald" },
             { label: "阅读新增", value: `${totalPages} 页`, tone: "blue" },
             { label: "学习足迹", value: `${dayRecords.length} 条`, tone: "violet" },
           ].map((item) => (
             <div
-              className={`rounded-xl border px-4 py-3 ${
+              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs ${
                 item.tone === "emerald"
                   ? "border-emerald-100 bg-emerald-50/70 text-emerald-700"
                   : item.tone === "blue"
@@ -376,8 +605,8 @@ export const DayWorkspace = memo(function DayWorkspace({
               }`}
               key={item.label}
             >
-              <div className="text-xs font-semibold">{item.label}</div>
-              <div className="mt-1 text-2xl font-bold tabular-nums text-slate-950">{item.value}</div>
+              <span className="font-medium">{item.label}</span>
+              <span className="font-bold tabular-nums text-slate-950">{item.value}</span>
             </div>
           ))}
         </div>
@@ -446,174 +675,35 @@ export const DayWorkspace = memo(function DayWorkspace({
               </button>
             </form>
 
-            <div className="mt-4 grid gap-2 lg:grid-cols-2">
-              {recurringDayPlans.map((plan) => {
-                const log = getRecurringPlanLog(data.recurringPlanLogs, plan.id, date);
-                const isDone = Boolean(log?.isDone);
-                return (
-                  <div
-                    className={`group flex items-center gap-3 rounded-xl border px-3 py-3 transition hover:-translate-y-0.5 ${
-                      isDone
-                        ? "border-emerald-100 bg-emerald-50/80"
-                        : "border-slate-200 bg-white hover:border-slate-300 hover:shadow-soft"
-                    }`}
-                    key={`recurring-${plan.id}`}
-                  >
-                    <button
-                      aria-label={isDone ? `取消完成每日习惯：${plan.title}` : `完成每日习惯：${plan.title}`}
-                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${
-                        isDone
-                          ? "border-emerald-600 bg-emerald-600 text-white"
-                          : "border-slate-300 bg-white text-transparent hover:border-emerald-500"
-                      }`}
-                      onClick={() => onToggleRecurringPlan(plan.id, date)}
-                      type="button"
-                    >
-                      <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                    <div className="min-w-0 flex-1">
-                      <div className={`truncate text-sm font-semibold ${isDone ? "text-slate-500 line-through" : "text-slate-950"}`}>
-                        {plan.title}
-                      </div>
-                      <div className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-slate-500">
-                        <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-700">
-                          <Repeat2 className="h-3 w-3" aria-hidden="true" />
-                          每日
-                        </span>
-                        {renderBookMeta(plan.bookId)}
-                      </div>
-                    </div>
-                    <button
-                      aria-label={`为 ${plan.title} 记录学习足迹`}
-                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white hover:text-blue-700"
-                      onClick={() =>
-                        openTrailComposer({
-                          bookId: plan.bookId,
-                          planRef: `habit:${plan.id}`,
-                          title: plan.title,
-                        })
-                      }
-                      type="button"
-                    >
-                      <Camera className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                  </div>
-                );
-              })}
+            <div className="mt-4 space-y-2">
+              {pendingTasks.length > 0 ? (
+                pendingTasks.map(renderTaskRow)
+              ) : totalPlanCount > 0 ? (
+                <div className="rounded-xl border border-emerald-100 bg-emerald-50/70 px-4 py-4 text-sm font-medium text-emerald-700">
+                  今天的计划都完成了。
+                </div>
+              ) : null}
 
-              {dayPlans.map((plan) => {
-                const isEditing = editingPlanId === plan.id;
-                if (isEditing) {
-                  return (
-                    <form
-                      className="rounded-xl border border-slate-200 bg-white p-3"
-                      key={plan.id}
-                      onSubmit={(event) => submitPlanEdit(event, plan.id)}
-                    >
-                      <label className="sr-only" htmlFor={`edit-plan-title-${plan.id}`}>
-                        修改计划内容
-                      </label>
-                      <input
-                        autoComplete="off"
-                        className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-950 focus:border-blue-400 focus:bg-white"
-                        id={`edit-plan-title-${plan.id}`}
-                        name={`edit-plan-title-${plan.id}`}
-                        onChange={(event) => setEditingTitle(event.target.value)}
-                        value={editingTitle}
-                      />
-                      <label className="sr-only" htmlFor={`edit-plan-book-${plan.id}`}>
-                        修改关联书籍
-                      </label>
-                      <select
-                        autoComplete="off"
-                        className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-950 focus:border-blue-400 focus:bg-white"
-                        id={`edit-plan-book-${plan.id}`}
-                        name={`edit-plan-book-${plan.id}`}
-                        onChange={(event) => setEditingBookId(event.target.value)}
-                        value={editingBookId}
-                      >
-                        <option value="">通用计划</option>
-                        {data.books.map((book) => (
-                          <option key={book.id} value={book.id}>
-                            {book.title}
-                          </option>
-                        ))}
-                      </select>
-                      <div className="mt-2 flex gap-2">
-                        <button className="flex-1 rounded-lg bg-slate-950 px-3 py-2 text-sm font-semibold text-white" type="submit">
-                          保存
-                        </button>
-                        <button
-                          className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700"
-                          onClick={() => setEditingPlanId(null)}
-                          type="button"
-                        >
-                          取消
-                        </button>
-                      </div>
-                    </form>
-                  );
-                }
-                return (
-                  <div
-                    className={`group flex items-center gap-3 rounded-xl border px-3 py-3 transition hover:-translate-y-0.5 ${
-                      plan.isDone ? "border-emerald-100 bg-emerald-50/80" : "border-slate-200 bg-white hover:border-slate-300 hover:shadow-soft"
-                    }`}
-                    key={plan.id}
+              {completedTasks.length > 0 ? (
+                <div className="pt-1">
+                  <button
+                    aria-expanded={completedTasksOpen}
+                    className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-sm font-semibold text-slate-500 transition hover:bg-slate-50 hover:text-slate-900"
+                    onClick={() => setCompletedTasksOpen((value) => !value)}
+                    type="button"
                   >
-                    <button
-                      aria-label={plan.isDone ? `取消完成计划：${plan.title}` : `完成计划：${plan.title}`}
-                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${
-                        plan.isDone
-                          ? "border-emerald-600 bg-emerald-600 text-white"
-                          : "border-slate-300 bg-white text-transparent hover:border-emerald-500"
-                      }`}
-                      onClick={() => onTogglePlan(plan.id)}
-                      type="button"
-                    >
-                      <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                    <div className="min-w-0 flex-1">
-                      <div className={`truncate text-sm font-semibold ${plan.isDone ? "text-slate-500 line-through" : "text-slate-950"}`}>
-                        {plan.title}
-                      </div>
-                      <div className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-slate-500">
-                        {renderBookMeta(plan.bookId)}
-                      </div>
-                    </div>
-                    <button
-                      aria-label={`为 ${plan.title} 记录学习足迹`}
-                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white hover:text-blue-700"
-                      onClick={() =>
-                        openTrailComposer({
-                          bookId: plan.bookId,
-                          planRef: `daily:${plan.id}`,
-                          title: plan.title,
-                        })
-                      }
-                      type="button"
-                    >
-                      <Camera className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                    <button
-                      aria-label={`编辑计划：${plan.title}`}
-                      className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-950 sm:flex"
-                      onClick={() => startEditingPlan(plan)}
-                      type="button"
-                    >
-                      <Edit3 className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                    <button
-                      aria-label={`删除计划：${plan.title}`}
-                      className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 sm:flex"
-                      onClick={() => onDeletePlan(plan.id)}
-                      type="button"
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                  </div>
-                );
-              })}
+                    {completedTasksOpen ? (
+                      <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    已完成 {completedTasks.length}
+                  </button>
+                  {completedTasksOpen ? (
+                    <div className="mt-2 space-y-2">{completedTasks.map(renderTaskRow)}</div>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
 
             {totalPlanCount === 0 ? (
@@ -623,45 +713,57 @@ export const DayWorkspace = memo(function DayWorkspace({
             ) : null}
           </section>
 
-          <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-soft sm:p-5">
+          <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-soft">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="flex items-center gap-2 text-lg font-bold text-slate-950">
-                  <BookOpen className="h-5 w-5 text-blue-600" aria-hidden="true" />
+                <h2 className="flex items-center gap-2 text-base font-bold text-slate-950">
+                  <BookOpen className="h-4 w-4 text-blue-600" aria-hidden="true" />
                   阅读进度
                 </h2>
-                <p className="mt-1 text-sm text-slate-500">
-                  默认填今日新增。漏记昨天时，直接填今天真实新增页数即可。
-                </p>
+                <p className="mt-0.5 text-xs text-slate-500">默认填今日新增，漏记时也按真实新增保存。</p>
               </div>
-              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs font-semibold">
-                <button
-                  className={`rounded-md px-3 py-1.5 transition ${
-                    progressMode === "delta" ? "bg-white text-blue-700 shadow-sm" : "text-slate-500 hover:text-slate-900"
-                  }`}
-                  onClick={() => setProgressMode("delta")}
-                  type="button"
-                >
-                  填新增
-                </button>
-                <button
-                  className={`rounded-md px-3 py-1.5 transition ${
-                    progressMode === "page" ? "bg-white text-blue-700 shadow-sm" : "text-slate-500 hover:text-slate-900"
-                  }`}
-                  onClick={() => setProgressMode("page")}
-                  type="button"
-                >
-                  填当前页
-                </button>
-              </div>
+              <button
+                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 transition hover:-translate-y-0.5 hover:bg-blue-100"
+                onClick={() => setIsProgressEditorOpen((value) => !value)}
+                type="button"
+              >
+                {isProgressEditorOpen ? "收起修正" : "修正进度"}
+              </button>
             </div>
 
-            <form className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_150px_160px_auto]" onSubmit={submitProgress}>
-              <label className="block text-sm font-medium text-slate-700">
+            {isProgressEditorOpen ? (
+              <div className="mt-3">
+                <div className="mb-2 inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs font-semibold">
+                  <button
+                    className={`rounded-md px-3 py-1.5 transition ${
+                      progressMode === "delta"
+                        ? "bg-white text-blue-700 shadow-sm"
+                        : "text-slate-500 hover:text-slate-900"
+                    }`}
+                    onClick={() => setProgressMode("delta")}
+                    type="button"
+                  >
+                    填新增
+                  </button>
+                  <button
+                    className={`rounded-md px-3 py-1.5 transition ${
+                      progressMode === "page"
+                        ? "bg-white text-blue-700 shadow-sm"
+                        : "text-slate-500 hover:text-slate-900"
+                    }`}
+                    onClick={() => setProgressMode("page")}
+                    type="button"
+                  >
+                    填当前页
+                  </button>
+                </div>
+
+            <form className="grid gap-2 lg:grid-cols-[minmax(0,1fr)_140px_140px_auto]" onSubmit={submitProgress}>
+              <label className="block text-xs font-medium text-slate-600">
                 书籍/科目
                 <select
                   autoComplete="off"
-                  className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-950 transition focus:border-blue-400 focus:bg-white"
+                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-950 transition focus:border-blue-400 focus:bg-white"
                   name="progress-book"
                   onChange={(event) => setProgressBookId(event.target.value)}
                   value={progressBookId}
@@ -676,11 +778,11 @@ export const DayWorkspace = memo(function DayWorkspace({
               </label>
 
               {progressMode === "delta" ? (
-                <label className="block text-sm font-medium text-slate-700">
+                <label className="block text-xs font-medium text-slate-600">
                   今日新增
                   <input
                     autoComplete="off"
-                    className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-950 transition focus:border-blue-400 focus:bg-white"
+                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-950 transition focus:border-blue-400 focus:bg-white"
                     disabled={isFutureDate}
                     inputMode="numeric"
                     min={0}
@@ -692,11 +794,11 @@ export const DayWorkspace = memo(function DayWorkspace({
                   />
                 </label>
               ) : (
-                <label className="block text-sm font-medium text-slate-700">
+                <label className="block text-xs font-medium text-slate-600">
                   当前页
                   <input
                     autoComplete="off"
-                    className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-950 transition focus:border-blue-400 focus:bg-white"
+                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-950 transition focus:border-blue-400 focus:bg-white"
                     disabled={isFutureDate}
                     inputMode="numeric"
                     max={progressBook?.totalPages}
@@ -718,7 +820,7 @@ export const DayWorkspace = memo(function DayWorkspace({
               </div>
 
               <button
-                className="mt-6 inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:-translate-y-0.5 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0 lg:mt-[1.65rem]"
+                className="inline-flex h-10 items-center justify-center gap-1.5 self-end rounded-lg bg-slate-950 px-4 text-sm font-semibold text-white transition hover:-translate-y-0.5 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0"
                 disabled={!progressBookId || isFutureDate}
                 type="submit"
               >
@@ -738,75 +840,61 @@ export const DayWorkspace = memo(function DayWorkspace({
                 {progressError}
               </div>
             ) : null}
-          </section>
-
-          <section className="grid gap-4 lg:grid-cols-2">
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-soft">
-              <h2 className="text-sm font-bold text-slate-950">当天阅读记录</h2>
-              <div className="mt-3 space-y-2">
-                {dayEntries.length > 0 ? (
-                  dayEntries.map((entry) => {
-                    const book = booksById.get(entry.bookId);
-                    if (!book) return null;
-                    const color = getBookColor(book);
-                    const href = buildBookHref(book.id);
-                    return (
-                      <a
-                        className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-3 text-left transition hover:border-slate-300 hover:bg-slate-50"
-                        href={href}
-                        key={entry.id}
-                        onClick={(event) => handleNavigateLink(event, href)}
-                      >
-                        <span className="flex min-w-0 items-center gap-2">
-                          <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: color.solid }} />
-                          <span className="truncate font-semibold text-slate-900">{book.title}</span>
-                        </span>
-                        <span className="shrink-0 text-sm text-slate-500">
-                          {formatEntrySummary(entry.dailyPages, entry.page, entry.dailyPagesMode === "manual")}
-                        </span>
-                      </a>
-                    );
-                  })
-                ) : (
-                  <p className="rounded-lg bg-slate-50 px-3 py-3 text-sm text-slate-500">
-                    这天还没有阅读记录。
-                  </p>
-                )}
               </div>
-            </div>
-
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-soft">
-              <h2 className="text-sm font-bold text-slate-950">预计完成</h2>
-              <div className="mt-3 space-y-2">
-                {completionStats.length > 0 ? (
-                  completionStats.map((item) => {
-                    const color = getBookColor(item.book);
-                    const href = buildBookHref(item.book.id);
-                    return (
-                      <a
-                        className="flex items-center justify-between gap-3 rounded-lg border px-3 py-3 text-left transition hover:-translate-y-0.5"
-                        href={href}
-                        key={item.book.id}
-                        onClick={(event) => handleNavigateLink(event, href)}
-                        style={{
-                          backgroundColor: color.soft,
-                          borderColor: color.border,
-                          color: color.text,
-                        }}
-                      >
-                        <span className="truncate font-semibold">{item.book.title}</span>
-                        <span className="shrink-0 text-sm">
-                          {item.completionKind === "actual" ? "已完成" : "预计完成"}
-                        </span>
-                      </a>
-                    );
-                  })
-                ) : (
-                  <p className="rounded-lg bg-slate-50 px-3 py-3 text-sm text-slate-500">
-                    这天没有预计完成项。
-                  </p>
-                )}
+            ) : (
+              <div className="mt-3 rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-2 text-xs leading-5 text-slate-500">
+                常用流程：点击任务右侧相机或右侧“添加”足迹，在弹窗里关联书籍并填写新增页数。这里保留为单独修正入口。
               </div>
+            )}
+            <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-3">
+              {dayEntries.map((entry) => {
+                const book = booksById.get(entry.bookId);
+                if (!book) return null;
+                const color = getBookColor(book);
+                const href = buildBookHref(book.id);
+                return (
+                  <a
+                    className="inline-flex max-w-full items-center gap-2 rounded-full border bg-white px-3 py-1.5 text-xs transition hover:-translate-y-0.5 hover:shadow-sm"
+                    href={href}
+                    key={entry.id}
+                    onClick={(event) => handleNavigateLink(event, href)}
+                    style={{ borderColor: color.border, color: color.text }}
+                  >
+                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color.solid }} />
+                    <span className="truncate font-semibold">{book.title}</span>
+                    <span className="shrink-0 text-slate-500">
+                      {formatEntrySummary(entry.dailyPages, entry.page, entry.dailyPagesMode === "manual")}
+                    </span>
+                  </a>
+                );
+              })}
+              {completionStats.map((item) => {
+                const color = getBookColor(item.book);
+                const href = buildBookHref(item.book.id);
+                return (
+                  <a
+                    className="inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition hover:-translate-y-0.5 hover:shadow-sm"
+                    href={href}
+                    key={item.book.id}
+                    onClick={(event) => handleNavigateLink(event, href)}
+                    style={{
+                      backgroundColor: color.soft,
+                      borderColor: color.border,
+                      color: color.text,
+                    }}
+                  >
+                    <span className="truncate">{item.book.title}</span>
+                    <span className="shrink-0">
+                      {item.completionKind === "actual" ? "已完成" : "预计完成"}
+                    </span>
+                  </a>
+                );
+              })}
+              {dayEntries.length === 0 && completionStats.length === 0 ? (
+                <span className="rounded-full bg-slate-50 px-3 py-1.5 text-xs text-slate-500">
+                  这天还没有阅读记录或预计完成项。
+                </span>
+              ) : null}
             </div>
           </section>
         </div>
@@ -842,13 +930,10 @@ export const DayWorkspace = memo(function DayWorkspace({
                 const firstAsset = record.assetIds
                   .map((assetId) => assetsById.get(assetId))
                   .find(Boolean);
-                const href = buildHref("trail", { date });
                 return (
-                  <a
-                    className="flex items-center gap-3 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2 text-left transition hover:border-blue-200 hover:bg-blue-50/40"
-                    href={href}
+                  <article
+                    className="flex items-center gap-3 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2 text-left"
                     key={record.id}
-                    onClick={(event) => handleNavigateLink(event, href)}
                   >
                     {firstAsset ? (
                       <img
@@ -868,11 +953,19 @@ export const DayWorkspace = memo(function DayWorkspace({
                       <span className="block truncate text-sm font-semibold text-slate-900">
                         {record.title}
                       </span>
-                      <span className="block truncate text-xs text-slate-500">
-                        {record.note || `${record.assetIds.length} 张图片`}
-                      </span>
+                      {record.note ? (
+                        <MarkdownText
+                          className="line-clamp-1 text-xs leading-5 text-slate-500"
+                          onNavigate={(href) => onNavigate(href)}
+                          text={record.note}
+                        />
+                      ) : (
+                        <span className="block truncate text-xs text-slate-500">
+                          {record.assetIds.length} 张图片
+                        </span>
+                      )}
                     </span>
-                  </a>
+                  </article>
                 );
               })}
               {dayRecords.length === 0 ? (
@@ -898,45 +991,46 @@ export const DayWorkspace = memo(function DayWorkspace({
       </div>
 
       {isTrailComposerOpen ? (
-        <div
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/35 p-3 backdrop-blur-sm sm:items-center"
-          role="dialog"
+        <AccessibleDialog
+          ariaLabelledby="day-trail-composer-title"
+          onClose={() => setIsTrailComposerOpen(false)}
+          panelClassName="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-4 shadow-panel sm:p-5"
         >
-          <section className="animate-modal max-h-[92vh] w-full max-w-2xl overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-4 shadow-panel sm:p-5">
-            <div className="mb-4 flex items-start justify-between gap-3">
-              <div>
-                <h2 className="flex items-center gap-2 text-lg font-bold text-slate-950">
-                  <Camera className="h-5 w-5 text-blue-600" aria-hidden="true" />
-                  添加学习足迹
-                </h2>
-                <p className="mt-1 text-sm text-slate-500">
-                  关联计划后，保存足迹会自动把该计划打勾。
-                </p>
-              </div>
-              <button
-                aria-label="关闭学习足迹弹窗"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:bg-slate-50 hover:text-slate-950"
-                onClick={() => setIsTrailComposerOpen(false)}
-                type="button"
+          <div className="mb-4 flex items-start justify-between gap-3">
+            <div>
+              <h2
+                className="flex items-center gap-2 text-lg font-bold text-slate-950"
+                id="day-trail-composer-title"
               >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
+                <Camera className="h-5 w-5 text-blue-600" aria-hidden="true" />
+                添加学习足迹
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                关联计划后，保存足迹会自动把该计划打勾。
+              </p>
             </div>
-            <RecordComposer
-              compact
-              data={data}
-              date={date}
-              initialBookId={trailDefaults.bookId}
-              initialPlanRef={trailDefaults.planRef}
-              initialTitle={trailDefaults.title}
-              onAddStudyRecord={onAddStudyRecord}
-              onSaved={() => setIsTrailComposerOpen(false)}
-              submitLabel="保存足迹"
-              titleSuggestions={titleSuggestions}
-            />
-          </section>
-        </div>
+            <button
+              aria-label="关闭学习足迹弹窗"
+              className="touch-target flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300"
+              onClick={() => setIsTrailComposerOpen(false)}
+              type="button"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+          <RecordComposer
+            compact
+            data={data}
+            date={date}
+            initialBookId={trailDefaults.bookId}
+            initialPlanRef={trailDefaults.planRef}
+            initialTitle={trailDefaults.title}
+            onAddStudyRecord={onAddStudyRecord}
+            onSaved={() => setIsTrailComposerOpen(false)}
+            submitLabel="保存足迹"
+            titleSuggestions={titleSuggestions}
+          />
+        </AccessibleDialog>
       ) : null}
     </div>
   );
